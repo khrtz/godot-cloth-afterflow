@@ -199,6 +199,11 @@ def main():
     D["reproducible"] = all(x["pos"] == y["pos"] for x, y in zip(F["afterflow_60"], F["afterflow_60b"])) and \
         len(F["afterflow_60"]) == len(F["afterflow_60b"])
     e_anim = idle_energy(F["rigid_60"], 60.0)
+    # the ratio is of the mean speeds over the same joints: a rigid record of another rig (fewer bones)
+    # gave 2.10 for a run whose ratio is 3.48
+    for rig in ("afterflow", "standard"):
+        if len(F[f"{rig}_60"][0]["pos"]) != len(F["rigid_60"][0]["pos"]):
+            raise SystemExit(f"[bench] the rigid record and {rig}_60 have different joints")
     for rig in ("afterflow", "standard"):
         e = idle_energy(F[f"{rig}_60"], 60.0)
         D[f"{rig}_idle_jitter_ratio"] = e / e_anim if e_anim > 0 else float("inf")

@@ -15,8 +15,11 @@
 //   beyond; a diagonal is free within shear_range of its rest length and soft beyond; shorter than its
 //   rest length every edge is soft (compress_compliance), so the cloth folds instead of standing as a
 //   board;
-// * bending: the signed dihedral angle on every inner edge returns to its angle in the animated pose
-//   (R. Bridson, S. Marino, R. Fedkiw, "Simulation of clothing with folds and wrinkles", SCA 2003);
+// * bending: the dihedral angle on every inner edge returns to its angle in the animated pose
+//   (R. Bridson, S. Marino, R. Fedkiw, "Simulation of clothing with folds and wrinkles", SCA 2003), as
+//   C = 2 sin((theta - theta0) / 2) scaled per hinge by sqrt(3 |e|^2 / (A1 + A2)) (Bridson 2003, 4): the
+//   same as theta - theta0 for small folds, and without the turn of its pull at theta - theta0 = pi that a
+//   constraint on the angle itself has (a fold closed flat on itself was flung through it and back);
 // * long range attachment: each particle stays within its geodesic rest distance down the column from
 //   the fixed row (times 1 + tether_slack), an upper bound only (T. Kim, N. Chentanez, M. Mueller-Fischer,
 //   "Long Range Attachments", SCA 2012).
@@ -56,6 +59,7 @@ public:
 	};
 	struct Hinge {
 		int w1 = 0, w2 = 0, e0 = 0, e1 = 0; // wings and the shared edge e0 -> e1
+		float scale = 1.0f; // sqrt(3 |e|^2 / (A1 + A2)) of the rest triangles (set_rest)
 	};
 
 	// Topology of a lattice; first[c] = particle of (c, 0) in the owner's arrays.

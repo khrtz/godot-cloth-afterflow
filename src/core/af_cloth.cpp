@@ -75,6 +75,11 @@ void Cloth::set_rest(const std::vector<Vec3> &rest) {
 	for (Edge &e : edges_) {
 		e.rest = length(rest[e.a] - rest[e.b]);
 	}
+	for (Hinge &hg : hinges_) {
+		const Vec3 e = rest[hg.e1] - rest[hg.e0];
+		const float area = 0.5f * (length(cross(e, rest[hg.w1] - rest[hg.e0])) + length(cross(e, rest[hg.w2] - rest[hg.e0])));
+		hg.scale = area > 1e-12f ? std::sqrt(3.0f * length_sq(e) / area) : 1.0f;
+	}
 	const int nc = columns();
 	for (Edge &e : edges_) {
 		if (e.kind == 0) {
@@ -224,12 +229,20 @@ void Cloth::solve_bending(std::vector<Vec3> &x, const std::vector<Vec3> &x_prev,
 		if (!dihedral_angle(x[hg.w1], x[hg.w2], x[hg.e0], x[hg.e1], th, g1, g2, g3, g4)) {
 			continue;
 		}
-		float C = th - th0;
-		if (C > kPi) {
-			C -= kTau;
-		} else if (C < -kPi) {
-			C += kTau;
+		float d = th - th0;
+		if (d > kPi) {
+			d -= kTau;
+		} else if (d < -kPi) {
+			d += kTau;
 		}
+		// C = 2 sin(d / 2) (times the hinge's scale): its pull C dC/dtheta = 2 sin(d) goes to nothing at
+		// d = pi from both sides, so where the wrapped d jumps the pull does not turn round
+		const float C = 2.0f * std::sin(0.5f * d) * hg.scale;
+		const float dc = std::cos(0.5f * d) * hg.scale;
+		g1 = g1 * dc;
+		g2 = g2 * dc;
+		g3 = g3 * dc;
+		g4 = g4 * dc;
 		const float wsum = w[hg.w1] * length_sq(g1) + w[hg.w2] * length_sq(g2) + w[hg.e0] * length_sq(g3) + w[hg.e1] * length_sq(g4);
 		if (wsum + alpha <= 1e-12f) {
 			continue;

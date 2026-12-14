@@ -813,7 +813,7 @@ struct CourseSkirt {
 			pp.radius = 0.015f;
 			pp.stiffness = 1.5f * (1.0f - 0.7f * t);
 			pp.drag = 2.0f;
-			pp.friction = 0.3f;
+			pp.friction = std::getenv("AF_FRIC") ? float(std::atof(std::getenv("AF_FRIC"))) : 0.3f; // (the override: exploring)
 			pp.tether = max_distance * (0.15f + 0.85f * t);
 			pp.backstop = -1.0f;
 			sys.bind_position(i) = rest[size_t(i)];
@@ -1289,6 +1289,42 @@ TEST_CASE("cloth stage 0: one-sided contact keeps a particle on the side it came
 		}
 	}
 	CHECK(ok);
+}
+
+TEST_CASE("cloth stage 0: a fold closed on past flat is not flung the other way") {
+	// A dihedral angle measured in (-pi, pi] wraps where a fold closes flat onto itself: a bending
+	// constraint on it pulls one way at 179 degrees and the other way at 181, and the fold snaps through
+	// (the course, 14.6 s with perturbation 5: a crumpled front panel flipped back and forth, its column
+	// fell 5 mm a frame, idle jitter 5.3). The bending must change smoothly across the fold
+	Cloth cl;
+	cl.build({ 0, 2 }, 2, false); // one cell: A = 0, C = 1 (column 0), B = 2, D = 3 (column 1); hinge on B - C
+	const std::vector<Vec3> flat = { Vec3(0, 0, 0), Vec3(0, -1, 0), Vec3(1, 0, 0), Vec3(1, -1, 0) };
+	cl.set_rest(flat);
+	const std::vector<float> w = { 0.0f, 0.0f, 0.0f, 1.0f }; // only D moves
+	ClothParams p;
+	p.bend_compliance = 1e-3f;
+	p.passes = 1;
+	// D turned about the edge B -> C by phi from the flat cell
+	auto folded = [&](float phi) {
+		std::vector<Vec3> x = flat;
+		const Vec3 b = flat[2], axis = normalized(flat[1] - flat[2]);
+		x[3] = b + Quat::from_axis_angle(axis, phi).rotate(flat[3] - b);
+		return x;
+	};
+	auto correction = [&](float phi) {
+		std::vector<Vec3> x = folded(phi);
+		cl.begin_step();
+		cl.solve_bending(x, x, w, flat, 1.0f / 960.0f, p);
+		return x[3] - folded(phi)[3];
+	};
+	const float deg = kPi / 180.0f;
+	// the jump in the pull across the fold, against the pull on a fold of 90 degrees
+	const Vec3 before = correction(179.0f * deg), after = correction(181.0f * deg), right = correction(90.0f * deg);
+	MESSAGE("bend correction at 179 deg ", length(before), " m, at 181 deg ", length(after), " m, at 90 deg ", length(right), " m; the jump across the fold ", length(after - before) / length(right), " of the last");
+	CHECK(length(after - before) < 0.1f * length(right));
+	// a small fold still unbends: the correction at 30 degrees turns the wing back toward flat
+	const Vec3 small = correction(30.0f * deg);
+	CHECK(dot(small, folded(0.0f)[3] - folded(30.0f * deg)[3]) > 0.0f);
 }
 
 TEST_CASE("cloth stage 0: a sphere turning about its centre does not move the cloth lying on it") {
