@@ -33,6 +33,8 @@ var record_frames: Array = []
 var record_path := ""
 var frames_path := ""
 var rig_name := "afterflow"
+var teleport_state := 0.0       # this addon: largest |solver state - animated pose| on teleport frames
+var _last_label := ""
 
 
 func _initialize() -> void:
@@ -129,6 +131,15 @@ func _on_updated() -> void:
 	if drv.t <= 0.0 and probe.frames.size() > 0:
 		return
 	probe.sample(0.0)
+	var lab: String = Course.label(drv.t)
+	if rig_name == "afterflow" and lab != _last_label and lab in ["teleport", "cut"]:
+		var af = figs[0].skeleton.get_node("Afterflow")
+		var sim: Array = af.get_chain_sim_points()
+		var anim: Array = af.get_chain_anim_points()
+		for c in sim.size():
+			for j in sim[c].size():
+				teleport_state = maxf(teleport_state, sim[c][j].distance_to(anim[c][j]))
+	_last_label = lab
 	if OS.has_environment("AF_BENCH_VERBOSE") and probe.frames.size() % 30 == 0:
 		print("t=%.2f frames=%d usec=%d" % [drv.t, probe.frames.size(), Time.get_ticks_msec()])
 	var us := 0.0
@@ -191,6 +202,7 @@ func _finish() -> void:
 		"usec_p95": Probe.percentile(tail, 0.95)}
 	if rig_name == "afterflow":
 		rep["stats"] = figs[0].skeleton.get_node("Afterflow").get_stats()
+		rep["teleport_state"] = teleport_state
 		if Engine.has_singleton("AfterflowServer"):
 			var srv = Engine.get_singleton("AfterflowServer")
 			rep["server"] = {"enabled": srv.enabled, "threaded": srv.threaded, "last_batch": srv.get_last_batch_size(),

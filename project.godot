@@ -11,3 +11,7 @@ config/features=PackedStringArray("4.7")
 [physics]
 
 common/physics_ticks_per_second=60
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/afterflow/plugin.cfg")

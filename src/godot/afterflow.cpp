@@ -1000,11 +1000,14 @@ Dictionary Afterflow::get_debug_data() const {
 	PackedVector3Array particles;
 	PackedFloat32Array radii;
 	PackedInt32Array chains;
+	PackedInt32Array chain_kinds; // per chain: 0 chains (hair), 1 ring (skirt), 2 sheet (cape)
 	for (const ChainMap &cm : chains_) {
 		const int fp = sys_.chain_first_particle(cm.core_chain);
 		const int n = sys_.chain_particle_count(cm.core_chain);
 		chains.push_back(particles.size());
 		chains.push_back(n);
+		const af::GroupKind k = const_cast<af::System &>(sys_).group(maps_[cm.map].core_group).kind;
+		chain_kinds.push_back(k == af::GroupKind::Ring ? 1 : (k == af::GroupKind::Sheet ? 2 : 0));
 		for (int j = 0; j < n; j++) {
 			particles.push_back(to_gd(sys_.output_position(fp + j)));
 			radii.push_back(const_cast<af::System &>(sys_).params(fp + j).radius);
@@ -1032,11 +1035,13 @@ Dictionary Afterflow::get_debug_data() const {
 		c["half_height"] = cd.half_height;
 		c["half_extents"] = to_gd(cd.half_extents);
 		c["enabled"] = cd.enabled;
+		c["layer"] = int64_t(cd.layer);
 		cols.push_back(c);
 	}
 	d["particles"] = particles;
 	d["radii"] = radii;
 	d["chains"] = chains;
+	d["chain_kinds"] = chain_kinds;
 	d["links"] = links;
 	d["diagonal"] = diagonal;
 	d["colliders"] = cols;

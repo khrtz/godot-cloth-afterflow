@@ -51,7 +51,23 @@ jobs:
           ./godot --headless --path . --import || true
           ./godot --headless --path . -s tests/godot/smoke.gd
 
+      - name: Measuring course against the thresholds (Linux)
+        if: matrix.platform == 'linux'
+        run: python scripts/run_bench.py --godot ./godot --out out/bench --quick --check
+
+      - uses: actions/upload-artifact@v5
+        if: matrix.platform == 'linux' && always()
+        with:
+          name: afterflow-bench
+          path: out/bench/summary.json
+
       - uses: actions/upload-artifact@v5
         with:
           name: afterflow-${{ matrix.platform }}
-          path: addons/afterflow/bin/*.${{ matrix.platform == 'windows' && 'dll' || 'so' }}
+          path: |
+            addons/afterflow/afterflow.gdextension
+            addons/afterflow/LICENSE
+            addons/afterflow/presets/*.tres
+            addons/afterflow/plugin.cfg
+            addons/afterflow/*.gd
+            addons/afterflow/bin/*.${{ matrix.platform == 'windows' && 'dll' || 'so' }}

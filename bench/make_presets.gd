@@ -19,7 +19,8 @@ const BASE := {
 const PRESETS := {
 	"skirt_pleated": {
 		"group": {"name": "skirt", "root": "^skirt_c\\d+_1$", "member": "^skirt_c\\d+_\\d+$", "kind": "ring",
-			"link_diagonal": true, "edge_collision": true, "collision_mask": 1},
+			"link_diagonal": true, "edge_collision": true, "collision_mask": 1,
+			"sync_bones": ["thigh_l", "thigh_r"], "sync_strength": 0.5, "sync_spread_degrees": 110},
 		"profile": {"stiffness": 6.0, "stiffness_curve": [[0, 1.0], [1, 0.5]], "drag": 3.0,
 			"angle_limit_degrees": 75, "tether": 0.25, "tether_curve": [[0, 0.3], [1, 1.0]], "backstop": 0.03,
 			"link_compliance": 0.00001, "link_max_stretch": 0.12, "link_max_compress": 0.7, "diagonal_compliance": 0.0001,
@@ -27,7 +28,8 @@ const PRESETS := {
 	},
 	"skirt_long": {
 		"group": {"name": "skirt", "root": "^skirt_c\\d+_1$", "member": "^skirt_c\\d+_\\d+$", "kind": "ring",
-			"link_diagonal": true, "edge_collision": true, "collision_mask": 1},
+			"link_diagonal": true, "edge_collision": true, "collision_mask": 1,
+			"sync_bones": ["thigh_l", "thigh_r"], "sync_strength": 0.5, "sync_spread_degrees": 110},
 		"profile": {"stiffness": 4.0, "stiffness_curve": [[0, 1.0], [1, 0.35]], "drag": 2.5,
 			"angle_limit_degrees": 70, "tether": 0.35, "tether_curve": [[0, 0.25], [1, 1.0]], "backstop": 0.03,
 			"radius": 0.025, "link_compliance": 0.00001, "link_max_stretch": 0.10, "link_max_compress": 0.75,
@@ -35,7 +37,8 @@ const PRESETS := {
 	},
 	"skirt_short": {
 		"group": {"name": "skirt", "root": "^skirt_c\\d+_1$", "member": "^skirt_c\\d+_\\d+$", "kind": "ring",
-			"link_diagonal": true, "edge_collision": true, "collision_mask": 1},
+			"link_diagonal": true, "edge_collision": true, "collision_mask": 1,
+			"sync_bones": ["thigh_l", "thigh_r"], "sync_strength": 0.5, "sync_spread_degrees": 110},
 		"profile": {"stiffness": 8.0, "stiffness_curve": [[0, 1.0], [1, 0.6]], "drag": 3.5,
 			"angle_limit_degrees": 80, "tether": 0.15, "tether_curve": [[0, 0.3], [1, 1.0]], "backstop": 0.02,
 			"radius": 0.018, "link_compliance": 0.00001, "link_max_stretch": 0.12, "link_max_compress": 0.6,
