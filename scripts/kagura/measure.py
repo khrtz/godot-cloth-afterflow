@@ -16,7 +16,10 @@ Per group of the author's swinging bones (by name):
                 the dance
   pushed        share of steps where some tip of the group was pushed by a collider or the ground
 The mesh measures (penetration of the drawn meshes into the body, mesh edge stretch) are read from the
-check_mesh_pen.py output.
+check_mesh_pen.py output and also written in the layout of the measuring figure's out/bench/mesh_pen.json
+("<rig>.<group>": max_m, worst_t, frames_over_5mm, frames_over_15mm, phases), with the dance's scenes as
+phases: turn, jump, swing, stop (1 s around each picked moment of scenes.json), still (the still
+windows), dance (the rest).
 """
 
 import argparse
@@ -72,6 +75,35 @@ def hp_rms(x, fps, cutoff=8.0):
     F[f < cutoff] = 0
     y = np.fft.irfft(F, n=n, axis=0)
     return float(np.sqrt((y ** 2).mean()))
+
+
+def phase_of(t, scenes):
+    for kind in ("turn", "jump", "swing", "stop"):
+        for x in scenes[kind]:
+            if abs(t - x["t"]) <= 1.0:
+                return kind
+    for t0, t1 in scenes["still"]:
+        if t0 <= t <= t1:
+            return "still"
+    return "dance"
+
+
+def bench_layout(rig, pj, scenes):
+    out = {}
+    for g, rows in pj["frames"].items():
+        if g == "feet" or not rows:
+            continue
+        d = np.array([r["depth"] for r in rows])
+        s = {"max_m": float(d.max()), "worst_t": rows[int(d.argmax())]["t"],
+             "frames_over_5mm": float((d > 0.005).mean()), "frames_over_15mm": float((d > 0.015).mean()), "phases": {}}
+        ph = {}
+        for r in rows:
+            ph.setdefault(phase_of(r["t"], scenes), []).append(r["depth"])
+        for k, v in ph.items():
+            v = np.array(v)
+            s["phases"][k] = {"max_m": float(v.max()), "over_5mm": float((v > 0.005).mean()), "frames": int(len(v))}
+        out[f"{rig}.{g}"] = s
+    return out
 
 
 def main():
@@ -153,9 +185,13 @@ def main():
             pj = json.load(f)
         res["mesh_every"] = pj["every"]
         for g, s in pj["summary"].items():
+            if g == "feet":
+                continue
             res["groups"].setdefault(g, {}).update({"pen_max_mm": s["max_m"] * 1000, "pen_max_t": s["worst_t"], "pen_p99_mm": s["p99_m"] * 1000,
                                                     "pen_frames_over_5mm": s["frames_over_5mm"], "pen_frames_over_15mm": s["frames_over_15mm"],
                                                     "mesh_stretch_p99": s["stretch_p99"], "mesh_stretch_max": s["stretch_max"]})
+        res["mesh_pen"] = bench_layout(a.rig, pj, scenes)
+        res["feet_below_floor"] = pj["summary"].get("feet")
     res["credit"] = "(c) Unity Technologies Japan/UCL"
     with open(out, "w", encoding="utf-8") as f:
         json.dump(res, f, indent=1)

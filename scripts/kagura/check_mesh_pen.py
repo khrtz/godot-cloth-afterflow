@@ -18,6 +18,9 @@ torso, arms, hands. A vertex is inside when it is behind the nearest body face (
 cast from it crosses the body an odd number of times for at least 2 of 3 directions (two horizontal,
 one along the face normal; the legs are open tubes at the waist, so no vertical ray).
 
+Floor: per group, how far its lowest vertex is below the floor (y = 0 of the dance; Blender z); and the
+same for the feet (BodyBottom on CH_Foot_* / CH_Toe_*), which checks the dance's binding and floor.
+
 Stretch: per group, the length of every mesh edge between two group vertices over its length in the
 bind pose; per frame the 99th percentile and the largest.
 
@@ -105,6 +108,9 @@ def main():
         edges = np.array([(e.vertices[0], e.vertices[1]) for e in ob.data.edges
                           if e.vertices[0] in selset and e.vertices[1] in selset], dtype=np.int64)
         groups[g] = {"mesh": mesh, "verts": sel, "edges": edges, "rows": []}
+    feet_w, _ = weights(meshes["BodyBottom"], ("CH_Foot_", "CH_Toe_"))
+    feet = np.nonzero(feet_w >= 0.5)[0]
+    feet_rows = []
     # body faces: BodyBottom all, BodyTop faces on CH_ bones
     _, body_w = weights(meshes["BodyTop"], ())
     top_faces = [p.index for p in meshes["BodyTop"].data.polygons if all(body_w[v] >= 0.5 for v in p.vertices)]
@@ -157,7 +163,9 @@ def main():
                 smax = float(ratio.max())
             else:
                 s99 = smax = 1.0
-            g["rows"].append({"t": float(times[k]), "depth": worst, "at": at, "stretch_p99": s99, "stretch_max": smax})
+            g["rows"].append({"t": float(times[k]), "depth": worst, "at": at, "stretch_p99": s99, "stretch_max": smax,
+                              "below_floor": float(max(0.0, -c[g["verts"], 2].min()))})
+        feet_rows.append({"t": float(times[k]), "below_floor": float(max(0.0, -co["BodyBottom"][feet, 2].min()))})
         if n % 100 == 0:
             print(f"[pen] {n + 1} frames, t={times[k]:.1f} s, {time.time() - t_start:.0f} s", flush=True)
     summary = {}
@@ -172,16 +180,26 @@ def main():
                          "p99_m": float(np.percentile(d, 99)),
                          **{f"frames_over_{int(lv * 1000)}mm": float((d > lv).mean()) for lv in LEVELS},
                          "stretch_p99": float(np.percentile(s99, 99)), "stretch_max": float(smax.max()),
-                         "stretch_max_t": rows[int(np.argmax(smax))]["t"]}
+                         "stretch_max_t": rows[int(np.argmax(smax))]["t"],
+                         "below_floor_max_m": float(max(r["below_floor"] for r in rows)),
+                         "below_floor_frames_over_5mm": float(np.mean([r["below_floor"] > 0.005 for r in rows]))}
+    fb = np.array([r["below_floor"] for r in feet_rows])
+    summary["feet"] = {"below_floor_max_m": float(fb.max()), "below_floor_max_t": feet_rows[int(fb.argmax())]["t"],
+                       "below_floor_p99_m": float(np.percentile(fb, 99)), "below_floor_frames_over_5mm": float((fb > 0.005).mean()),
+                       "below_floor_frames_over_15mm": float((fb > 0.015).mean())}
     print(f"[pen] {os.path.basename(a.rec)}: every {a.every} frames, {len(groups['skirt']['rows'])} frames")
     print(f"[pen] {'group':9s} {'max mm':>7s} {'at s':>7s} {'p99 mm':>7s} {'>5mm %':>7s} {'>15mm %':>8s} {'str p99':>8s} {'str max':>8s}")
     for name, s in summary.items():
+        if name == "feet":
+            print(f"[pen] feet below the floor: max {s['below_floor_max_m'] * 1000:.1f} mm at {s['below_floor_max_t']:.1f} s, p99 {s['below_floor_p99_m'] * 1000:.1f} mm, "
+                  f">5 mm {s['below_floor_frames_over_5mm'] * 100:.1f} % of frames, >15 mm {s['below_floor_frames_over_15mm'] * 100:.1f} %")
+            continue
         print(f"[pen] {name:9s} {s['max_m'] * 1000:7.1f} {s['worst_t']:7.1f} {s['p99_m'] * 1000:7.1f} {s['frames_over_5mm'] * 100:7.1f} "
-              f"{s['frames_over_15mm'] * 100:8.1f} {s['stretch_p99']:8.3f} {s['stretch_max']:8.3f}")
+              f"{s['frames_over_15mm'] * 100:8.1f} {s['stretch_p99']:8.3f} {s['stretch_max']:8.3f}  below floor {s['below_floor_max_m'] * 1000:.0f} mm")
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump({"rec": a.rec, "rig": rec.info["rig"], "every": a.every, "summary": summary,
-                       "frames": {n: g["rows"] for n, g in groups.items()}, "credit": K.CREDIT}, f, indent=1)
+                       "frames": {**{n: g["rows"] for n, g in groups.items()}, "feet": feet_rows}, "credit": K.CREDIT}, f, indent=1)
 
 
 def _coords(ob, dg):

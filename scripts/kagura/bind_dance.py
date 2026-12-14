@@ -35,7 +35,10 @@ Checks over all 17,256 frames:
 * twist of every limb joint from the figure's rest (a wrong roll shows as a steady twist);
 * the lowest foot and toe heights (floor) and the facing (hips forward axis, yaw).
 
-The dance's floor is about 3.5 cm above the figure's (floor_offset); the dance is lowered by it.
+Floor: the dance's planted foot joints stand about 3.5 cm higher than the figure's rest foot joints,
+but the figure's rest is not standing on y = 0: its platform sandals reach 3.5 cm below the origin (the
+FBX's bounding box goes to -5.6 cm). With the dance as it is, the soles meet y = 0 (check_mesh_pen.py
+measures the feet against the floor), so the dance is not moved (--floor-offset to change it).
 """
 
 import argparse
@@ -88,22 +91,19 @@ def anim_globals(dance, rot, hips):
     return gp, gq
 
 
-def floor_offset(rig, dance, gp):
-    """Height of the dance's floor above the figure's: the dance's planted feet stand about 3.5 cm
-    higher than the figure's rest feet, through the whole dance (crouches included), with the same leg
-    lengths. The 10th percentile of the lower foot joint while it is still, minus the figure's rest
-    foot height."""
+def planted_foot_height(rig, dance, gp):
+    """10th percentile of the lower foot joint's height while it is still, and the figure's rest foot
+    joint height (for the report: the dance's floor against the figure's)."""
     idx = {n["name"]: i for i, n in enumerate(dance["nodes"])}
     bidx = {b["name"]: i for i, b in enumerate(rig["bones"])}
     fl = gp[:, idx["CH_Foot_L"]]
     fr = gp[:, idx["CH_Foot_R"]]
     vl = np.linalg.norm(np.diff(fl, axis=0), axis=1) * dance["rate"]
     vr = np.linalg.norm(np.diff(fr, axis=0), axis=1) * dance["rate"]
-    left_low = fl[1:, 1] < fr[1:, 1]
-    still = np.where(left_low, vl, vr) < 0.05
+    still = np.where(fl[1:, 1] < fr[1:, 1], vl, vr) < 0.05
     low = np.minimum(fl[1:, 1], fr[1:, 1])[still]
     rest_y = 0.5 * (kq.xf(rig["bones"][bidx["CH_Foot_L"]]["global"])[0][1] + kq.xf(rig["bones"][bidx["CH_Foot_R"]]["global"])[0][1])
-    return float(np.percentile(low, 10) - rest_y), int(still.sum())
+    return float(np.percentile(low, 10)), float(rest_y), int(still.sum())
 
 
 def corrections(rig, dance, rot):
@@ -266,13 +266,15 @@ def checks(rig, dance, gp, names, G_p, G_q, local_q, K):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", default=os.path.join(REPO, "out", "kagura"))
-    p.add_argument("--floor-offset", type=float, help="metres to lower the dance by (default: measured)")
+    p.add_argument("--floor-offset", type=float, default=0.0, help="metres to lower the dance by (default 0)")
     a = p.parse_args()
     rig, dance, rot, hips = load(a.out)
     gp, gq = anim_globals(dance, rot, hips)
-    off, n_still = (a.floor_offset, 0) if a.floor_offset is not None else floor_offset(rig, dance, gp)
+    planted, rest_y, n_still = planted_foot_height(rig, dance, gp)
+    off = a.floor_offset
     gp[:, :, 1] -= off
-    print(f"[bind] floor: the dance is lowered by {off * 1000:.1f} mm (planted-foot frames {n_still})")
+    print(f"[bind] floor: planted foot joint {planted * 1000:.1f} mm (p10 of {n_still} still frames), the figure's rest foot joint "
+          f"{rest_y * 1000:.1f} mm; the dance is lowered by {off * 1000:.1f} mm")
     K, rep = corrections(rig, dance, rot)
     names, local_q, hips_local, G_p, G_q = bind(rig, dance, gp, gq, K)
     chk = checks(rig, dance, gp, names, G_p, G_q, local_q, K)
@@ -282,7 +284,7 @@ def main():
         buf[:, i * 4:i * 4 + 4] = local_q[n]
     buf[:, len(names) * 4:] = hips_local
     buf.tofile(os.path.join(a.out, "dance_bound.f32"))
-    meta = {"floor_offset_m": off, "bones": names, "frames": F, "rate": dance["rate"], "layout": "per frame: per bone local quaternion xyzw, then CH_Hips local position",
+    meta = {"floor_offset_m": off, "planted_foot_y_m": planted, "rest_foot_y_m": rest_y, "bones": names, "frames": F, "rate": dance["rate"], "layout": "per frame: per bone local quaternion xyzw, then CH_Hips local position",
             "corrections": {k: v for k, v in rep.items() if v["kind"] != "same axes"},
             "corrections_q": {k: [round(float(x), 7) for x in K[k]] for k in K}, "checks": chk}
     with open(os.path.join(a.out, "dance_bound.json"), "w", encoding="utf-8") as f:
