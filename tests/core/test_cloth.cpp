@@ -6,6 +6,7 @@
 
 #include "core/af_solver.h"
 #include "clip_data.h"
+#include "figure_data.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <string>
 #include <vector>
 
 using namespace af;
@@ -514,6 +517,516 @@ static ClipResult run_clip(Skirt &s, const char *name, float v, float seconds) {
 		}
 	}
 	return res;
+}
+
+// A blend of clips as the course poses the figure (bench/character.gd set_clip_pose): the weights are
+// normalised, each bone gets the normalised weighted sum of the clips' rotations (figure frame), the
+// pelvis the weighted sum of their offsets. Legs relative to the blended pelvis, as clip_pose().
+struct ClipSample {
+	const char *name;
+	float t, w;
+	bool loop;
+};
+static ClipPose blend_pose(const std::vector<ClipSample> &blend) {
+	float total = 0.0f;
+	for (const ClipSample &e : blend) {
+		total += e.w;
+	}
+	Quat acc[5];
+	bool have[5] = { false, false, false, false, false };
+	Vec3 pelvis;
+	for (const ClipSample &e : blend) {
+		const clipdata::Clip *c = clipdata::find(e.name);
+		if (c == nullptr || e.w <= 0.0f || total <= 0.0f) {
+			continue;
+		}
+		const float w = e.w / total;
+		float f = e.t * c->rate;
+		f = e.loop ? std::fmod(f, float(c->count - 1)) : std::min(std::max(f, 0.0f), float(c->count - 1));
+		const int i0 = std::min(int(f), c->count - 1), i1 = std::min(i0 + 1, c->count - 1);
+		const float u = f - float(i0);
+		const clipdata::Frame &a = c->frames[i0], &b = c->frames[i1];
+		const float *qa[5] = { a.pelvis, a.thigh_l, a.thigh_r, a.calf_l, a.calf_r };
+		const float *qb[5] = { b.pelvis, b.thigh_l, b.thigh_r, b.calf_l, b.calf_r };
+		for (int k = 0; k < 5; k++) {
+			Quat q = slerp(q4(qa[k]), q4(qb[k]), u);
+			if (have[k] && dot(Vec3(acc[k].x, acc[k].y, acc[k].z), Vec3(q.x, q.y, q.z)) + acc[k].w * q.w < 0.0f) {
+				q = Quat(-q.x, -q.y, -q.z, -q.w);
+			}
+			acc[k] = have[k] ? Quat(acc[k].x + q.x * w, acc[k].y + q.y * w, acc[k].z + q.z * w, acc[k].w + q.w * w) : Quat(q.x * w, q.y * w, q.z * w, q.w * w);
+			have[k] = true;
+		}
+		pelvis += lerp(Vec3(a.pelvis_pos[0], a.pelvis_pos[1], a.pelvis_pos[2]), Vec3(b.pelvis_pos[0], b.pelvis_pos[1], b.pelvis_pos[2]), u) * w;
+	}
+	for (int k = 0; k < 5; k++) {
+		acc[k] = have[k] ? normalized(acc[k]) : Quat();
+	}
+	ClipPose p;
+	p.pelvis = acc[0];
+	p.pelvis_pos = pelvis;
+	p.legs = { normalized(acc[0].inverse() * acc[1]), normalized(acc[0].inverse() * acc[2]), normalized(acc[1].inverse() * acc[3]), normalized(acc[2].inverse() * acc[4]) };
+	return p;
+}
+
+static float smooth(float e0, float e1, float t) {
+	const float u = std::min(1.0f, std::max(0.0f, (t - e0) / (e1 - e0)));
+	return u * u * (3.0f - 2.0f * u);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The measuring course on the measuring figure: bench/course.gd (motion), bench/character.gd (posing
+// the figure from the clips), bench/character_rig.json (the skirt lattice and the body shapes,
+// tests/core/figure_data.h), bench/afterflow_rig.json (the skirt's values) and the engine layer's leg
+// sync (src/godot/afterflow.cpp _build_sync, _read_inputs). The root is the figure, as in the engine:
+// the pelvis moves inside it (a landing's crouch is felt in full, not through follow_move).
+
+namespace course {
+
+constexpr float kWalkSpeed = 1.3f, kRunSpeed = 3.6f, kJumpT0 = 9.3f, kJumpAir = 0.45f, kCrouchT0 = 11.4f;
+
+static float speed(float t) {
+	const float walk1 = smooth(1.5f, 1.8f, t) * (1.0f - smooth(3.75f, 4.0f, t));
+	const float walk2 = smooth(4.3f, 4.6f, t) * (1.0f - smooth(5.6f, 6.0f, t));
+	const float run = smooth(5.6f, 6.0f, t) * (1.0f - smooth(7.6f, 7.8f, t));
+	return kWalkSpeed * (walk1 + walk2) + kRunSpeed * run;
+}
+static float run_weight(float t) { return smooth(5.6f, 6.0f, t) * (1.0f - smooth(7.6f, 7.75f, t)); }
+static float walk_weight(float t) {
+	float w = smooth(1.5f, 1.7f, t) * (1.0f - smooth(3.8f, 4.0f, t)) + smooth(4.3f, 4.5f, t) * (1.0f - smooth(5.6f, 6.0f, t));
+	w += 0.4f * smooth(4.0f, 4.05f, t) * (1.0f - smooth(4.25f, 4.35f, t));
+	return w;
+}
+static float heading(float t) { return kPi * smooth(4.0f, 4.3f, t); }
+static const char *label(float t) {
+	if (t < 1.5f) {
+		return "idle";
+	}
+	if (t < 4.0f) {
+		return "walk";
+	}
+	if (t < 4.3f) {
+		return "turn";
+	}
+	if (t < 5.6f) {
+		return "walk";
+	}
+	if (t < 7.6f) {
+		return "run";
+	}
+	if (t < 9.0f) {
+		return "stop";
+	}
+	if (t < 10.9f) {
+		return "jump";
+	}
+	if (t < kCrouchT0) {
+		return "idle";
+	}
+	if (t < 12.8f) {
+		return "crouch";
+	}
+	return "idle";
+}
+static float clip_length(const char *name) {
+	const clipdata::Clip *c = clipdata::find(name);
+	return c ? float(c->count - 1) / c->rate : 1.0f;
+}
+// time in a gait loop where the left thigh is furthest forward (bench/character.gd loop_offset)
+static float loop_offset(const char *name) {
+	const clipdata::Clip *c = clipdata::find(name);
+	const Vec3 dir = normalized(Vec3(figuredata::kJoints[1].lib_dir[0], figuredata::kJoints[1].lib_dir[1], figuredata::kJoints[1].lib_dir[2]));
+	float best = -1e9f, at = 0.0f;
+	for (int i = 0; c != nullptr && i < c->count; i++) {
+		const float z = q4(c->frames[i].thigh_l).rotate(dir).z;
+		if (z > best) {
+			best = z;
+			at = float(i) / c->rate;
+		}
+	}
+	return at;
+}
+
+// position (feet on y = 0, plus the jump), heading and gait phase, integrated as bench/course.gd does
+struct Course {
+	std::vector<float> x, z, phase;
+	float walk_len = clip_length("Walk_Loop"), run_len = clip_length("Sprint_Loop");
+	float walk_off = loop_offset("Walk_Loop"), run_off = loop_offset("Sprint_Loop");
+	static constexpr float kRate = 1000.0f;
+	explicit Course(float length) {
+		const int n = int(length * kRate) + 2;
+		float px = 0.0f, pz = 0.0f, ph = 0.0f;
+		const float dt = 1.0f / kRate;
+		for (int i = 0; i < n; i++) {
+			x.push_back(px);
+			z.push_back(pz);
+			phase.push_back(ph);
+			const float t = (float(i) + 0.5f) * dt;
+			const float v = speed(t);
+			const float y = heading(t);
+			px += std::sin(y) * v * dt;
+			pz += std::cos(y) * v * dt;
+			ph += (1.0f / walk_len + (1.0f / run_len - 1.0f / walk_len) * run_weight(t)) * dt;
+		}
+	}
+	float lookup(const std::vector<float> &a, float t) const {
+		const float f = std::max(0.0f, t) * kRate;
+		const int i = std::min(int(f), int(a.size()) - 2);
+		return a[size_t(i)] + (a[size_t(i) + 1] - a[size_t(i)]) * (f - float(i));
+	}
+	Xform figure(float t) const {
+		Vec3 p(lookup(x, t), 0.0f, lookup(z, t));
+		if (t >= kJumpT0 && t < kJumpT0 + kJumpAir) {
+			const float u = t - kJumpT0;
+			p.y = 9.8f * kJumpAir * 0.5f * u - 4.9f * u * u;
+		}
+		return { Quat::from_axis_angle(Vec3(0, 1, 0), heading(t)), p };
+	}
+	std::vector<ClipSample> pose(float t) const {
+		const float rw = run_weight(t);
+		const float ww = walk_weight(t) * (1.0f - rw);
+		const float cycle = lookup(phase, t);
+		auto wrap = [](float v, float m) { return v - m * std::floor(v / m); };
+		const float walk_t = wrap(walk_off + cycle * walk_len, walk_len);
+		const float run_t = wrap(run_off + cycle * run_len, run_len);
+		const float land = kJumpT0 + kJumpAir;
+		const float prep = smooth(9.0f, 9.25f, t) * (1.0f - smooth(kJumpT0 - 0.02f, kJumpT0 + 0.06f, t));
+		const float air = smooth(kJumpT0 - 0.02f, kJumpT0 + 0.06f, t) * (1.0f - smooth(land - 0.03f, land, t));
+		const float landing = smooth(land - 0.03f, land, t) * (1.0f - smooth(10.6f, 10.9f, t));
+		const float crouch = smooth(kCrouchT0, kCrouchT0 + 0.4f, t) * (1.0f - smooth(kCrouchT0 + 1.0f, kCrouchT0 + 1.4f, t));
+		const float busy = std::min(1.0f, ww + rw + prep + air + landing + crouch);
+		std::vector<ClipSample> b{ { "Idle_Loop", wrap(t, 2.5f), 1.0f - busy, false } };
+		if (ww > 0.0f) {
+			b.push_back({ "Walk_Loop", walk_t, ww, false });
+		}
+		if (rw > 0.0f) {
+			b.push_back({ "Sprint_Loop", run_t, rw, false });
+		}
+		if (prep > 0.0f) {
+			b.push_back({ "Jump_Land", 0.17f, prep, false });
+		}
+		if (air > 0.0f) {
+			const float a = t - kJumpT0;
+			b.push_back(a < 0.25f ? ClipSample{ "Jump_Start", 0.2f + a, air, false } : ClipSample{ "Jump_Loop", a - 0.25f, air, false });
+		}
+		if (landing > 0.0f) {
+			b.push_back({ "Jump_Land", std::min(1.26f, std::max(0.0f, t - land)), landing, false });
+		}
+		if (crouch > 0.0f) {
+			b.push_back({ "Crouch_Idle_Loop", wrap(t - kCrouchT0, 2.9f), crouch, false });
+		}
+		return b;
+	}
+};
+
+} // namespace course
+
+static Vec3 v3(const float *p) {
+	return Vec3(p[0], p[1], p[2]);
+}
+
+// The skirt of the measuring figure with the course rig's values.
+struct CourseSkirt {
+	System sys;
+	int group = 0;
+	int cols = figuredata::kSkirtColumns, rows = figuredata::kSkirtRows;
+	std::vector<Vec3> rest; // skeleton space
+	std::vector<int> col_of; // collider per volume
+	std::vector<Vec3> col_a, col_b; // shapes this frame (world)
+	std::vector<float> sync_w; // per particle and thigh (l, r)
+	Vec3 pel0, thigh0[2], calf0[2];
+	Quat align_t[2], align_c[2];
+	float max_distance = 0.30f, follow = 0.9f, sync = 1.0f;
+	mutable int depth_at = -1, depth_col = -1;
+
+	void build() {
+		using namespace figuredata;
+		sys.clear();
+		sys.settings().teleport_mode = TeleportMode::Keep;
+		GroupSettings gs;
+		gs.kind = GroupKind::Ring;
+		gs.cloth_mesh = true;
+		gs.cloth_passes = 2;
+		gs.edge_collision = true;
+		gs.collision_mask = 1;
+		gs.stretch_compliance = 0.0f;
+		gs.compress_compliance = 1e-4f;
+		gs.tether_slack = 0.05f;
+		gs.bend_compliance = 0.1f;
+		gs.gravity_falloff = 0.5f;
+		gs.follow_move = follow;
+		gs.follow_rotate = follow;
+		gs.max_move_speed = 2.5f;
+		gs.max_rotate_speed = 240.0f * kPi / 180.0f;
+		gs.max_particle_speed = 6.0f;
+		gs.substeps = 2;
+		gs.max_push_speed = std::getenv("AF_PUSHV") ? float(std::atof(std::getenv("AF_PUSHV"))) : 0.0f;
+		gs.backstop_enabled = true;
+		group = sys.add_group(gs);
+		rest.clear();
+		for (int c = 0; c < cols; c++) {
+			sys.add_chain(group, rows);
+			for (int r = 0; r < rows; r++) {
+				rest.push_back(v3(kSkirtRest[c * rows + r]));
+			}
+		}
+		col_of.clear();
+		for (const Volume &v : kSkirtVolumes) {
+			ColliderDesc d;
+			d.shape = v.sphere ? ColliderShape::Sphere : ColliderShape::Capsule;
+			d.cloth_side = v.radial ? ClothSide::Radial : ClothSide::Root;
+			d.radius_a = v.ra;
+			d.radius_b = v.rb;
+			d.half_height = 0.5f * length(v3(v.b) - v3(v.a));
+			d.layer = 1;
+			col_of.push_back(sys.add_collider(d));
+		}
+		col_a.assign(col_of.size(), Vec3());
+		col_b.assign(col_of.size(), Vec3());
+		sys.finalize();
+		for (int i = 0; i < sys.particle_count(); i++) {
+			ParticleParams &pp = sys.params(i);
+			const float t = float(i % rows) / float(rows - 1);
+			pp.radius = 0.015f;
+			pp.stiffness = 1.5f * (1.0f - 0.7f * t);
+			pp.drag = 2.0f;
+			pp.friction = 0.3f;
+			pp.tether = max_distance * (0.15f + 0.85f * t);
+			pp.backstop = -1.0f;
+			sys.bind_position(i) = rest[size_t(i)];
+		}
+		sys.set_bind_valid(true);
+		pel0 = v3(kJoints[0].origin);
+		for (int s = 0; s < 2; s++) {
+			thigh0[s] = v3(kJoints[1 + s].origin);
+			calf0[s] = v3(kJoints[3 + s].origin);
+			align_t[s] = rotation_between(normalized(v3(kJoints[1 + s].dir)), normalized(v3(kJoints[1 + s].lib_dir)));
+			align_c[s] = rotation_between(normalized(v3(kJoints[3 + s].dir)), normalized(v3(kJoints[3 + s].lib_dir)));
+		}
+		// leg sync weights (Afterflow::_build_sync): round the centre of the roots, square to the mean
+		// chain direction, 1 - angle / spread from each thigh's joint, times j / bones down the chain
+		Vec3 centre, down;
+		for (int c = 0; c < cols; c++) {
+			centre += rest[size_t(c * rows)];
+			down += rest[size_t(c * rows + rows - 1)] - rest[size_t(c * rows)];
+		}
+		centre = centre / float(cols);
+		down = normalized(down);
+		auto around = [&](const Vec3 &p) {
+			Vec3 d = p - centre;
+			d = d - down * dot(d, down);
+			return normalized(d, Vec3());
+		};
+		const float spread = 110.0f * kPi / 180.0f;
+		sync_w.assign(size_t(sys.particle_count() * 2), 0.0f);
+		for (int c = 0; c < cols; c++) {
+			const Vec3 dc = around(rest[size_t(c * rows)]);
+			for (int s = 0; s < 2; s++) {
+				const Vec3 db = around(thigh0[s]);
+				const float ang = std::acos(clampf(dot(dc, db), -1.0f, 1.0f));
+				const float side = std::max(0.0f, 1.0f - ang / spread);
+				for (int j = 0; j < rows; j++) {
+					sync_w[size_t((c * rows + j) * 2 + s)] = side * float(j) / float(rows);
+				}
+			}
+		}
+	}
+
+	// the figure at G posed by cp (bench/character.gd set_clip_pose; the limbs aligned to the library)
+	void input(const Xform &G, const ClipPose &cp) {
+		using namespace figuredata;
+		const Quat Rp = cp.pelvis;
+		const Vec3 P = pel0 + cp.pelvis_pos * kPelvisScale;
+		Quat Rt[2], Rc[2];
+		Vec3 J[2], K[2];
+		const Quat lt[2] = { cp.legs.thigh_l, cp.legs.thigh_r }, lk[2] = { cp.legs.knee_l, cp.legs.knee_r };
+		for (int s = 0; s < 2; s++) {
+			const Quat dt = normalized(Rp * lt[s]);
+			const Quat dc = normalized(dt * lk[s]);
+			Rt[s] = normalized(dt * align_t[s]);
+			Rc[s] = normalized(dc * align_c[s]);
+			J[s] = P + Rp.rotate(thigh0[s] - pel0);
+			K[s] = J[s] + Rt[s].rotate(calf0[s] - thigh0[s]);
+		}
+		auto on_bone = [&](const char *bone, const Vec3 &x0) {
+			for (int s = 0; s < 2; s++) {
+				if (std::strcmp(bone, kJoints[1 + s].name) == 0) {
+					return J[s] + Rt[s].rotate(x0 - thigh0[s]);
+				}
+				if (std::strcmp(bone, kJoints[3 + s].name) == 0) {
+					return K[s] + Rc[s].rotate(x0 - calf0[s]);
+				}
+			}
+			return P + Rp.rotate(x0 - pel0);
+		};
+		auto bone_rot = [&](const char *bone) {
+			for (int s = 0; s < 2; s++) {
+				if (std::strcmp(bone, kJoints[1 + s].name) == 0) {
+					return Rt[s];
+				}
+				if (std::strcmp(bone, kJoints[3 + s].name) == 0) {
+					return Rc[s];
+				}
+			}
+			return Rp;
+		};
+		sys.root_transform() = G;
+		// the skirt carried by the pelvis, then moved with the thighs (Afterflow::_read_inputs): each
+		// thigh's motion beyond what it would make fixed to the pelvis, by weight; segments keep length
+		Quat D[2];
+		for (int s = 0; s < 2; s++) {
+			D[s] = normalized(Rt[s] * Rp.inverse());
+		}
+		for (int c = 0; c < cols; c++) {
+			Vec3 prev, before_prev;
+			for (int r = 0; r < rows; r++) {
+				const int i = c * rows + r;
+				const Vec3 x = P + Rp.rotate(rest[size_t(i)] - pel0);
+				Vec3 moved = x;
+				if (r > 0 && sync > 0.0f) {
+					for (int s = 0; s < 2; s++) {
+						const float w = sync * sync_w[size_t(i * 2 + s)];
+						if (w > 0.0f) {
+							moved += (J[s] + D[s].rotate(x - J[s]) - x) * w;
+						}
+					}
+					moved = prev + normalized(moved - prev) * length(x - before_prev);
+				}
+				before_prev = x;
+				prev = moved;
+				sys.anim_position(i) = G * moved;
+			}
+		}
+		for (int b = 0; b < sys.bone_count(); b++) {
+			sys.anim_rotation(b) = normalized(G.rot * Rp);
+		}
+		sys.backstop_frame(group) = G * Xform{ Rp, P };
+		for (size_t k = 0; k < col_of.size(); k++) {
+			const Volume &v = kSkirtVolumes[k];
+			const Vec3 a = on_bone(v.bone, v3(v.a)), b = on_bone(v.bone, v3(v.b));
+			col_a[k] = G * a;
+			col_b[k] = G * b;
+			const Quat q = v.sphere ? Quat() : normalized(bone_rot(v.bone) * rotation_between(Vec3(0, 1, 0), normalized(v3(v.b) - v3(v.a))));
+			sys.collider_transform(col_of[k]) = G * Xform{ q, (a + b) * 0.5f };
+		}
+	}
+
+	mutable int stretch_a = -1, stretch_b = -1;
+	float stretch() const {
+		float worst = 0.0f;
+		for (const Cloth::Edge &e : sys.cloth(group)->edges()) {
+			const float r = length(sys.output_position(e.a) - sys.output_position(e.b)) / e.rest;
+			if (r > worst) {
+				worst = r;
+				stretch_a = e.a;
+				stretch_b = e.b;
+			}
+		}
+		return worst;
+	}
+	// deepest shown particle (rows >= 1) inside a body shape (m; < 0 = outside)
+	float depth() const {
+		float worst = -1.0f;
+		for (size_t k = 0; k < col_of.size(); k++) {
+			const figuredata::Volume &v = figuredata::kSkirtVolumes[k];
+			for (int i = 0; i < sys.particle_count(); i++) {
+				if (i % rows == 0) {
+					continue;
+				}
+				const Vec3 x = sys.output_position(i);
+				const float t = closest_t_on_segment(col_a[k], col_b[k], x);
+				const float d = v.ra + (v.rb - v.ra) * t - length(x - lerp(col_a[k], col_b[k], t));
+				if (d > worst) {
+					worst = d;
+					depth_at = i;
+					depth_col = int(k);
+				}
+			}
+		}
+		return worst;
+	}
+	// the front-centre hem (columns 23, 0, 1, the last row) in the frame of the waistband (out/cover.py):
+	// centre of the animated row 0, forward to column 0 square to the world's up; (side, up, forward)
+	void front_hem(Vec3 out[3]) const {
+		Vec3 c;
+		for (int k = 0; k < cols; k++) {
+			c += const_cast<System &>(sys).anim_position(k * rows);
+		}
+		c = c / float(cols);
+		Vec3 fw = const_cast<System &>(sys).anim_position(0) - c;
+		fw.y = 0.0f;
+		fw = normalized(fw, Vec3(0, 0, 1));
+		const Vec3 up(0, 1, 0);
+		const Vec3 sd = cross(up, fw);
+		const int ks[3] = { cols - 1, 0, 1 };
+		for (int m = 0; m < 3; m++) {
+			const Vec3 d = sys.output_position(ks[m] * rows + rows - 1) - c;
+			out[m] = Vec3(dot(d, sd), dot(d, up), dot(d, fw));
+		}
+	}
+};
+
+struct PhaseStats {
+	std::vector<float> stretch;
+	float depth = -1.0f, back = 0.0f, ahead = 1e9f;
+};
+
+// Runs the course to `until` s; per phase (course::label) the stretch, the depth in the shapes and the
+// cover of the front: how far the front-centre hem fell back from where it hangs standing (1.0-1.5 s;
+// the least of the three columns), and how far ahead of the waist's centre it stayed (the most of them)
+static std::map<std::string, PhaseStats> run_course(CourseSkirt &s, float until) {
+	std::map<std::string, PhaseStats> res;
+	const course::Course crs(until + 0.1f);
+	const float dt = 1.0f / 60.0f;
+	const int n = int(until * 60.0f);
+	Vec3 stand[3];
+	int stand_n = 0;
+	const bool trace = std::getenv("AF_TEST_VERBOSE") != nullptr;
+	for (int f = 0; f <= n; f++) {
+		const float t = f * dt;
+		s.input(crs.figure(t), blend_pose(crs.pose(t)));
+		s.sys.advance(f == 0 ? 0.0f : dt);
+		Vec3 h[3];
+		s.front_hem(h);
+		if (t >= 1.0f && t <= 1.5f) {
+			for (int m = 0; m < 3; m++) {
+				stand[m] = (stand[m] * float(stand_n) + h[m]) / float(stand_n + 1);
+			}
+			stand_n++;
+		}
+		PhaseStats &ps = res[course::label(t)];
+		ps.stretch.push_back(s.stretch());
+		const float d = s.depth();
+		ps.depth = std::max(ps.depth, d);
+		if (t > 1.5f) {
+			float back = 1e9f, ahead = -1e9f;
+			for (int m = 0; m < 3; m++) {
+				back = std::min(back, stand[m].z - h[m].z);
+				ahead = std::max(ahead, h[m].z);
+			}
+			ps.back = std::max(ps.back, back);
+			ps.ahead = std::min(ps.ahead, ahead);
+		}
+		if (trace && t >= (std::getenv("AF_T0") ? float(std::atof(std::getenv("AF_T0"))) : 0.0f) &&
+				t <= (std::getenv("AF_T1") ? float(std::atof(std::getenv("AF_T1"))) : 99.0f)) {
+			std::printf("t %.3f %-6s stretch %.2f (c%d r%d - c%d r%d) depth %5.1f mm (c%d r%d %s) hem fwd %5.1f cm pinched %d\n", t, course::label(t), s.stretch(), s.stretch_a / s.rows, s.stretch_a % s.rows, s.stretch_b / s.rows, s.stretch_b % s.rows, d * 1000.0f,
+					s.depth_at / s.rows, s.depth_at % s.rows, figuredata::kSkirtVolumes[s.depth_col].name, h[1].z * 100.0f, s.sys.stats().pinched);
+		}
+	}
+	return res;
+}
+
+TEST_CASE("cloth stage 3: the course's run, stop and jump on the measuring figure" * doctest::may_fail()) {
+	CourseSkirt s;
+	s.build();
+	const auto res = run_course(s, 11.4f);
+	for (const char *ph : { "walk", "turn", "run", "stop", "jump" }) {
+		const PhaseStats &p = res.at(ph);
+		MESSAGE(std::string(ph), ": stretch p99 ", p99(p.stretch), " depth ", p.depth * 1000.0f, " mm, front hem back ", p.back * 100.0f, " cm, ahead of the waist ", p.ahead * 100.0f, " cm");
+		CAPTURE(std::string(ph));
+		CHECK(p99(p.stretch) <= 1.3f);
+		CHECK(p.back <= 0.15f);
+		CHECK(p.ahead > 0.0f);
+	}
 }
 
 TEST_CASE("cloth stage 0: the course's sprint and jog clips") {

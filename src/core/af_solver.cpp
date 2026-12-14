@@ -581,12 +581,16 @@ void System::substep(float s0, float s1, float h) {
 		// the shapes without it stretched the cloth to 1.4-2.0)
 		if (!cloths_.empty()) {
 			solve_cloths(h);
+			// pinched particles are found where the constraints put them, before the shapes have the
+			// last word (the last pass leaves a particle between two shapes on the surface of one)
+			if (it == iters - 1) {
+				update_pinched();
+			}
 			collide_capped(false);
 		}
 		collide_layers();
 	}
 	AF_PROF(3);
-	update_pinched();
 	update_velocities(h);
 	for (Collider &c : colliders_) {
 		c.last = c.step1;
@@ -628,7 +632,7 @@ void System::apply_inertia(const Xform &c0, const Xform &c1, float h) {
 		const Chain &last = chains_[g.first_chain + g.chain_count - 1];
 		const int p_end = last.first_particle + last.count;
 		for (int p = p_begin; p < p_end; p++) {
-			if (w_[p] <= 0.0f) {
+			if (w_[p] <= 0.0f && pinch_col_[p] < 0) {
 				x_[p] = anim_step_[p];
 				felt_velocity_[p] = Vec3();
 				continue;
@@ -1298,8 +1302,11 @@ void System::carry_pinched() {
 
 void System::update_pinched() {
 	stats_.pinched = 0;
-	// pinched: left inside two shapes whose normals oppose each other at the end of a step (the
-	// constraints could not take it out of both)
+	// pinched: inside two shapes whose normals oppose each other where the cloth's constraints put it
+	// before the last collision pass (the constraints could not take it out of both; a step that ends on
+	// the shapes pushes it out of the last one into the other, so the end of a step never shows it).
+	// A pinched particle is carried with the limb, kept out of the collisions and not moved by the
+	// constraints (w = 0) until it is no longer inside both
 	constexpr float kMargin = -0.002f;
 	constexpr float kHold = -0.002f;
 	constexpr float kOpposed = -0.3f; // normals at least this far apart
@@ -1394,7 +1401,7 @@ void System::collide_cloth_points(const Chain &c, const Collider &col) {
 	for (int j = 1; j < c.count; j++) {
 		const int p = c.first_particle + j;
 		const Vec3 &x = x_[p];
-		if (col.bounded && outside(x, col.lo, col.hi)) {
+		if (pinch_col_[p] >= 0 || (col.bounded && outside(x, col.lo, col.hi))) {
 			continue;
 		}
 		stats_.point_tests++;
@@ -1883,7 +1890,7 @@ void System::update_velocities(float h) {
 		if (!particle_on(i)) {
 			continue;
 		}
-		if (w_[i] <= 0.0f) {
+		if (w_[i] <= 0.0f && pinch_col_[i] < 0) {
 			v_[i] = Vec3();
 			continue;
 		}
@@ -1923,7 +1930,7 @@ void System::compute_output(float extra_time, float last_h) {
 	const Xform carry = root_cur_ * last_step_root_.inverse();
 	const size_t n = x_.size();
 	for (size_t i = 0; i < n; i++) {
-		if (w_[i] <= 0.0f) {
+		if (w_[i] <= 0.0f && pinch_col_[i] < 0) {
 			out_x_[i] = anim_cur_[i];
 			continue;
 		}

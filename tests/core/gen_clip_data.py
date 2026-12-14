@@ -9,7 +9,7 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-CLIPS = ("Sprint_Loop", "Jog_Fwd_Loop", "Walk_Loop", "Jump_Start", "Jump_Loop", "Jump_Land")
+CLIPS = ("Sprint_Loop", "Jog_Fwd_Loop", "Walk_Loop", "Jump_Start", "Jump_Loop", "Jump_Land", "Idle_Loop", "Crouch_Idle_Loop")
 BONES = ("pelvis", "thigh_l", "thigh_r", "calf_l", "calf_r")
 
 
