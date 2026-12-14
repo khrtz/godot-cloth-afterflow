@@ -257,14 +257,43 @@ float Reference::diag_limit(int c, int r, const ReferenceSettings &s) const {
 	return std::max(std::sqrt(l1 * l2 + a * b), diag_rest_[size_t(index(c, r))]);
 }
 
+// The least (distance - margin) over the particle's candidates. A shape whose axis is further from p
+// than its largest radius and the largest margin (taken at the 2 cm floor of the radius) is clear of it
+// and is not measured; the others by the exact distance of the round cone (round_cone_t), with the
+// shape's constants worked out once a frame.
 float Reference::clearance(const Vec3 &p, int i, const RefShape *shapes, const ReferenceSettings &s, int *worst) {
+	(void)shapes;
 	float best = 1e30f;
 	const int *k = cand_.data() + cand_first_[size_t(i)];
+	const float sag8 = sag_c2_[size_t(i)] * 0.125f;
+	const float m_most = s.particle_radius + sag8 / 0.02f;
 	for (int j = 0; j < cand_count_[size_t(i)]; j++) {
-		// (the distance first: it sets the radius the margin is taken at)
-		float rad = 0.0f;
-		const float dist = shape_distance(shapes[k[j]], p, rad);
-		const float d = dist - (s.particle_radius + sag_c2_[size_t(i)] / (8.0f * std::max(rad, 0.02f)));
+		const ShapeFrame &f = sf_[size_t(k[j])];
+		const Vec3 pa = p - f.a;
+		const float y = dot(pa, f.e);
+		float t;
+		if (f.t_fixed >= 0.0f) {
+			t = f.t_fixed;
+		} else {
+			const Vec3 off = pa - f.e * (std::clamp(y, 0.0f, f.L));
+			const float far = f.rmax + m_most;
+			const float off2 = length_sq(off);
+			if (off2 >= far * far) {
+				// clear of this shape by at least this much
+				const float bound = std::sqrt(off2) - far;
+				if (bound < best) {
+					best = bound;
+					if (worst != nullptr) {
+						*worst = k[j];
+					}
+				}
+				continue;
+			}
+			const float x = std::sqrt(std::max(0.0f, length_sq(pa) - y * y));
+			t = std::clamp((y - x * f.k) * f.inv_L, 0.0f, 1.0f);
+		}
+		const float rad = f.ra + f.dr * t;
+		const float d = length(pa - f.e * (t * f.L)) - rad - (s.particle_radius + sag8 / std::max(rad, 0.02f));
 		if (d < best) {
 			best = d;
 			if (worst != nullptr) {
@@ -342,6 +371,33 @@ void Reference::update(const Xform &frame, const Vec3 *roots, const RefShape *sh
 	column_cand_.clear();
 	column_from_.clear();
 	cand_.clear();
+	sf_.resize(size_t(std::max(shape_count, 0)));
+	for (int k = 0; k < shape_count; k++) {
+		const RefShape &sh = shapes[k];
+		ShapeFrame &f = sf_[size_t(k)];
+		const Vec3 ab = sh.b - sh.a;
+		const float L = length(ab);
+		const float sl = L > 1e-9f ? (sh.ra - sh.rb) / L : 0.0f;
+		f.ra = sh.ra;
+		f.dr = sh.rb - sh.ra;
+		f.rmax = std::max(sh.ra, sh.rb);
+		if (L <= 1e-9f || std::fabs(sl) >= 1.0f) {
+			// one sphere holds the other: the larger
+			f.t_fixed = sh.ra >= sh.rb ? 0.0f : 1.0f;
+			f.a = sh.a;
+			f.e = L > 1e-9f ? ab / L : Vec3();
+			f.L = L;
+			f.inv_L = 0.0f;
+			f.k = 0.0f;
+		} else {
+			f.t_fixed = -1.0f;
+			f.a = sh.a;
+			f.e = ab / L;
+			f.L = L;
+			f.inv_L = 1.0f / L;
+			f.k = sl / std::sqrt(1.0f - sl * sl);
+		}
+	}
 	for (int c = 0; c < columns; c++) {
 		out_w_[size_t(c)] = normalized(perpendicular_part(q.rotate(frame.rot.rotate(out_rest_[size_t(c)])), u), any_perpendicular(u));
 		x_[size_t(index(c, 0))] = roots[c];

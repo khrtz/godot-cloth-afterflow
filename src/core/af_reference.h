@@ -143,6 +143,14 @@ private:
 	std::vector<Vec3> x_, n_, out_w_;
 	std::vector<float> theta_;
 	std::vector<int> column_cand_, cand_; // this frame: per column / per particle, the shapes it may meet
+	// this frame, per shape: the round cone's constants (round_cone_t) for the narrow phase
+	struct ShapeFrame {
+		Vec3 a, e; // a, and the unit axis (zero for a sphere or one sphere holding the other)
+		float L = 0.0f, inv_L = 0.0f, k = 0.0f; // the axis' length, 1 / L, and s / sqrt(1 - s^2), s = (ra - rb) / L
+		float ra = 0.0f, dr = 0.0f, rmax = 0.0f; // radius at a, rb - ra, the larger radius
+		float t_fixed = -1.0f; // >= 0: the nearest sphere is always this one (a sphere; one holding the other)
+	};
+	std::vector<ShapeFrame> sf_;
 	std::vector<int> column_from_; // this frame, with column_cand_: the first row that can reach the shape (ascending per column)
 	std::vector<float> path_; // per particle: its path length from its column's root at rest
 	std::vector<float> in_most_; // per column: the furthest in (against out_w) any of its particles can be from its root
