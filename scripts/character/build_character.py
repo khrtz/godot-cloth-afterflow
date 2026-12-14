@@ -24,7 +24,8 @@ unpacked in its user data (``fetch_assets.py`` does both, without touching your 
         --out-blend out/character/character.blend --rig-json bench/character_rig.json
 
 Options: ``--strands N`` (child strands, default 60000), ``--seed N``, ``--quick`` (skip the strands, for
-fast look checks).
+fast look checks), ``--fitted-volumes <rig.json>`` (keep the leg volumes ``fit_colliders.py`` refitted in an
+earlier rig: the chain joints are cleared of them).
 
 Axes
 ----
@@ -97,9 +98,15 @@ RIG = "game_engine"
 ARM_DOWN_DEG = 14.0          # arm angle from vertical, baked into the rest pose
 ARM_FORWARD_DEG = 6.0
 
-# the skirt is a cloth mesh in the bench rig: a lattice of 24 columns x 14 rows of bones (row 0 on the
-# belt, row 13 on the hem), one bone per cloth particle; 5 to 6 cm between neighbours at the hem
-SKIRT_COLUMNS, SKIRT_SEGMENTS = 24, 13
+# the skirt is a cloth mesh in the bench rig: a lattice of 24 columns x 10 rows of bones (row 0 on the
+# belt, row 9 on the hem), one bone per cloth particle. The spacing follows the sag of a straight edge
+# over a round leg (docs/DESIGN.md, 3): an edge of length c between two points on a leg of radius r cuts
+# c^2 / 8r into it, so 5 mm over a 10 cm thigh takes c <= sqrt(8 r 5 mm) = 6.3 cm. The columns are spaced
+# evenly along the hem (6.2 cm on the measuring figure; spaced by angle they were 5.1 to 6.8 cm on its
+# oval hem), the rows evenly down the 0.56 m columns (6.2 cm)
+SKIRT_COLUMNS, SKIRT_SEGMENTS = 24, 9
+SKIRT_CLEAR = 0.025          # rest joints this far outside the shapes the skirt's reference is built round
+                             # (its margin: 15 mm particle radius + up to 5 mm sag)
 SKIRT_LEAF = 0.012           # the hem row's bones point this far on down (Godot needs no tails; Blender does)
 # the waistband above the hip bones: with the roots (fixed to the pelvis) lower, a thigh lifted in a
 # sprint or a jump reaches them (measured over the course: 9 cm higher keeps them out of the thigh
@@ -135,6 +142,7 @@ def parse_args():
     p.add_argument("--strands", type=int, default=60000)
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--quick", action="store_true")
+    p.add_argument("--fitted-volumes", help="a rig JSON whose leg volumes (fit_colliders.py) replace the measured ones")
     return p.parse_args(argv)
 
 
@@ -604,23 +612,25 @@ VOLUMES_WORLD = []
 
 
 def volumes_world(arm, vols):
+    """(kind, a, b, (radius at a, radius at b), name): tapered capsules as the solver sees them."""
     out = []
     for v in vols:
         M = arm.data.bones[v["bone"]].matrix_local
         if v["shape"] == "capsule":
-            out.append(("c", np.array(M @ Vector(v["a"])), np.array(M @ Vector(v["b"])), v["radius"], v["name"]))
+            rr = (v.get("radius_a", v["radius"]), v.get("radius_b", v["radius"]))
+            out.append(("c", np.array(M @ Vector(v["a"])), np.array(M @ Vector(v["b"])), rr, v["name"]))
         else:
-            out.append(("s", np.array(M @ Vector(v["center"])), None, v["radius"], v["name"]))
+            out.append(("s", np.array(M @ Vector(v["center"])), None, (v["radius"], v["radius"]), v["name"]))
     return out
 
 
 def vol_dist(p, v):
-    kind, a, b, r, _ = v
+    kind, a, b, rr, _ = v
     if kind == "s":
-        return float(np.linalg.norm(p - a)) - r
+        return float(np.linalg.norm(p - a)) - rr[0]
     ab = b - a
     t = float(np.clip(np.dot(p - a, ab) / max(np.dot(ab, ab), 1e-12), 0.0, 1.0))
-    return float(np.linalg.norm(p - (a + ab * t))) - r
+    return float(np.linalg.norm(p - (a + ab * t))) - (rr[0] + (rr[1] - rr[0]) * t)
 
 
 # the volumes each group collides with in the bench rig (bench/setups.gd GROUP_VOLUMES)
@@ -1077,11 +1087,18 @@ def build_skirt(arm, bs, coll, info):
             vparam.append(v)
     faces = grid_faces(NU, NV, wrap_u=True)
     skirt = mesh_object("Skirt", verts, faces, arm, uvs, {"sm_v": vparam}, coll)
-    # chains
+    # chains: the columns' angles spaced evenly along the hem
+    fine = -math.pi / 2 + np.arange(4096) * 2 * math.pi / 4096
+    hem_r = np.array([sample_circ(R[-1], a) for a in fine])
+    hem_p = np.stack([hem_r * np.cos(fine), hem_r * np.sin(fine)], axis=1)
+    seg = np.linalg.norm(np.diff(np.vstack([hem_p, hem_p[:1]]), axis=0), axis=1)
+    arc = np.concatenate([[0.0], np.cumsum(seg)])
+    col_ang = np.interp(np.arange(SKIRT_COLUMNS + 1) * arc[-1] / SKIRT_COLUMNS, arc,
+                        np.concatenate([fine, [fine[0] + 2 * math.pi]]))
     zj = np.linspace(z0, z_hem, SKIRT_SEGMENTS + 1)
     cols, outs = [], []
     for c in range(SKIRT_COLUMNS):
-        a = -math.pi / 2 + c * 2 * math.pi / SKIRT_COLUMNS
+        a = float(col_ang[c])
         pts = []
         for z in zj:
             j = np.interp(z, zs[::-1], np.arange(NV)[::-1])
@@ -1094,13 +1111,13 @@ def build_skirt(arm, bs, coll, info):
         pts.append(tuple(np.array(pts[-1]) + d / np.linalg.norm(d) * SKIRT_LEAF))
         cols.append(np.array(pts))
         outs.append((math.cos(a), math.sin(a), 0.0))
-    cols = clear_joints(cols, outs, "skirt", skip_first=True)
+    cols = clear_joints(cols, outs, "skirt", margin=SKIRT_CLEAR, skip_first=True)
     names = add_chain_bones(arm, "skirt", cols, "pelvis", outs)
     # weights
     W = []
     for (x, y, z) in verts:
-        a = math.atan2(y - cxy[1], x - cxy[0])
-        f = ((a + math.pi / 2) % (2 * math.pi)) / (2 * math.pi) * SKIRT_COLUMNS
+        a = (math.atan2(y - cxy[1], x - cxy[0]) + math.pi / 2) % (2 * math.pi) - math.pi / 2
+        f = float(np.interp(a, col_ang, np.arange(SKIRT_COLUMNS + 1)))
         c0 = int(math.floor(f)) % SKIRT_COLUMNS
         s = (z0 - z) / (z0 - z_hem) * SKIRT_SEGMENTS
         W.append(cloth_weight(names, c0, f - math.floor(f), s, SKIRT_SEGMENTS))
@@ -1769,6 +1786,13 @@ def main():
     info = dict(height=float(bs.P[:, 2].max()), neckline_z=neckline_z)
     log(f"height {info['height']:.3f} m")
     volumes = measure_volumes(arm, bs)
+    if args.fitted_volumes:
+        # the leg volumes fit_colliders.py refitted over the course (the rest joints are cleared of the
+        # shapes the solver will use, and the rig keeps them)
+        with open(args.fitted_volumes, encoding="utf-8") as f:
+            fitted = {v["name"]: v for v in json.load(f)["volumes"]}
+        volumes = [fitted.get(v["name"], v) if v["name"].startswith(("thigh_", "shin_", "knee_")) else v for v in volumes]
+        log(f"leg volumes from {args.fitted_volumes}")
     VOLUMES_WORLD[:] = volumes_world(arm, volumes)
 
     skirt_names, _, skirt = build_skirt(arm, bs, coll, info)

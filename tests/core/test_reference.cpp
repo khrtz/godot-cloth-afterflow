@@ -1,0 +1,577 @@
+// Unit tests of the reference of a surface group (src/core/af_reference.h): the measuring course on the
+// measuring figure (tests/core/course.h), with the 32 perturbations, judged on docs/DESIGN.md 3 (a)-(d),
+// and the time it takes. Engine independent (doctest).
+#define DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
+#include "doctest/doctest.h"
+
+#include "core/af_reference.h"
+#include "course.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <vector>
+
+using namespace af;
+using namespace af::coursefig;
+
+namespace {
+
+// The skirt of the measuring figure as a reference, posed by the course.
+struct FigureReference {
+	Reference ref;
+	ReferenceSettings rs;
+	int cols = figuredata::kSkirtColumns, rows = figuredata::kSkirtRows;
+	std::vector<Vec3> rest; // skeleton space
+	std::vector<Vec3> roots;
+	std::vector<RefShape> shapes; // world
+	std::vector<RefShape> shapes_fig; // figure frame
+	float grow = 0.0f;
+	static constexpr int kDrivers = int(sizeof(figuredata::kSkirtDrivers) / sizeof(figuredata::kSkirtDrivers[0]));
+
+	FigureReference() {
+		rs.toward_rest_place = std::getenv("AF_REF_TOWARD") != nullptr; // exploring
+		if (std::getenv("AF_REF_HOOP_PASSES")) { // exploring
+			rs.hoop_passes = std::atoi(std::getenv("AF_REF_HOOP_PASSES"));
+		}
+		for (int i = 0; i < cols * rows; i++) {
+			rest.push_back(v3(figuredata::kSkirtRest[i]));
+		}
+		ref.build(rest, cols, rows, true);
+		roots.resize(size_t(cols));
+		shapes.resize(size_t(kDrivers));
+		shapes_fig.resize(size_t(kDrivers));
+	}
+	Xform frame;
+	// the figure at G posed by cp
+	void pose(const Xform &G, const ClipPose &cp) {
+		inputs(G, cp);
+		update();
+	}
+	void update() { ref.update(frame, roots.data(), shapes.data(), kDrivers, rs); }
+	// the reference's inputs: the group's frame (the pelvis), the waistband, the driver shapes
+	void inputs(const Xform &G, const ClipPose &cp) {
+		const FigurePose fp(cp);
+		frame = G * Xform{ fp.Rp, fp.P } * Xform{ Quat(), -fp.pel0 };
+		for (int c = 0; c < cols; c++) {
+			roots[size_t(c)] = frame * rest[size_t(c * rows)];
+		}
+		for (int k = 0; k < kDrivers; k++) {
+			const figuredata::Volume &v = figuredata::kSkirtDrivers[k];
+			RefShape &f = shapes_fig[size_t(k)];
+			f.a = fp.on_bone(v.bone, v3(v.a));
+			f.b = fp.on_bone(v.bone, v3(v.b));
+			f.ra = v.ra + grow;
+			f.rb = v.rb + grow;
+			shapes[size_t(k)] = { G * f.a, G * f.b, f.ra, f.rb };
+		}
+	}
+};
+
+// One frame's measures of the reference (figure frame where it matters).
+struct RefFrame {
+	float clear = 1e9f; // least of distance - margin over the shown particles and the shapes (m)
+	int clear_at = -1;
+	float vert = 0.0f, hoop = 0.0f, diag = 0.0f; // the most stretched edge of each kind (length / rest)
+	int hoop_at = -1, diag_at = -1;
+	float ref_move = 0.0f, body_move = 0.0f; // the most a particle / a body point moved since the frame before (m)
+	int move_at = -1;
+	Vec3 hem[3]; // front-centre hem in the waistband's frame (side, up, forward)
+};
+
+static float ratio(const Vec3 &a, const Vec3 &b, float rest) {
+	return rest > 1e-9f ? length(a - b) / rest : 1.0f;
+}
+
+static RefFrame measure(const FigureReference &f, const Xform &G, const std::vector<Vec3> &prev_ref, const std::vector<RefShape> &prev_shapes,
+		const std::vector<Vec3> &prev_roots, std::vector<Vec3> &now_ref) {
+	RefFrame m;
+	const Reference &r = f.ref;
+	const int cols = f.cols, rows = f.rows;
+	const Xform inv = G.inverse();
+	now_ref.resize(r.positions().size());
+	for (size_t i = 0; i < now_ref.size(); i++) {
+		now_ref[i] = inv * r.positions()[i];
+	}
+	// (a)
+	for (int c = 0; c < cols; c++) {
+		for (int j = 1; j < rows; j++) {
+			for (const RefShape &sh : f.shapes) {
+				float rad;
+				const float d = Reference::shape_distance(sh, r.position(c, j), rad) - r.margin(c, j, rad, f.rs);
+				if (d < m.clear) {
+					m.clear = d;
+					m.clear_at = c * rows + j;
+				}
+			}
+		}
+	}
+	// (b), (c): every edge of the lattice's triangles (af_cloth.h): down, across, and the diagonal of each cell
+	for (int c = 0; c < cols; c++) {
+		const int c2 = (c + 1) % cols;
+		for (int j = 0; j < rows; j++) {
+			const Vec3 &x = r.position(c, j);
+			if (j + 1 < rows) {
+				m.vert = std::max(m.vert, ratio(x, r.position(c, j + 1), length(f.rest[size_t(c * rows + j)] - f.rest[size_t(c * rows + j + 1)])));
+				const bool even = (c + j) % 2 == 0; // B C on even cells, A D on odd (af_cloth.h)
+				const int ia = even ? c2 * rows + j : c * rows + j, ib = even ? c * rows + j + 1 : c2 * rows + j + 1;
+				const float d = ratio(r.positions()[size_t(ia)], r.positions()[size_t(ib)], length(f.rest[size_t(ia)] - f.rest[size_t(ib)]));
+				if (d > m.diag) {
+					m.diag = d;
+					m.diag_at = c * rows + j;
+				}
+			}
+			const float h = ratio(x, r.position(c2, j), r.hoop_rest(c, j));
+			if (h > m.hoop) {
+				m.hoop = h;
+				m.hoop_at = c * rows + j;
+			}
+		}
+	}
+	// (d): in the figure's frame, the particles against the body (the shapes' ends and the waistband)
+	if (!prev_ref.empty()) {
+		for (size_t i = 0; i < now_ref.size(); i++) {
+			const float d = length(now_ref[i] - prev_ref[i]);
+			if (d > m.ref_move) {
+				m.ref_move = d;
+				m.move_at = int(i);
+			}
+		}
+		for (size_t k = 0; k < f.shapes_fig.size(); k++) {
+			m.body_move = std::max(m.body_move, length(f.shapes_fig[k].a - prev_shapes[k].a));
+			m.body_move = std::max(m.body_move, length(f.shapes_fig[k].b - prev_shapes[k].b));
+		}
+		for (int c = 0; c < cols; c++) {
+			m.body_move = std::max(m.body_move, length(inv * f.roots[size_t(c)] - prev_roots[size_t(c)]));
+		}
+	}
+	// the front-centre hem (columns 23, 0, 1, the last row) in the waistband's frame (CourseSkirt::front_hem)
+	Vec3 ctr;
+	for (int c = 0; c < cols; c++) {
+		ctr += now_ref[size_t(c * rows)];
+	}
+	ctr = ctr / float(cols);
+	Vec3 fw = now_ref[0] - ctr;
+	fw.y = 0.0f;
+	fw = normalized(fw, Vec3(0, 0, 1));
+	const Vec3 up(0, 1, 0), sd = cross(up, fw);
+	const int ks[3] = { cols - 1, 0, 1 };
+	for (int q = 0; q < 3; q++) {
+		const Vec3 d = now_ref[size_t(ks[q] * rows + rows - 1)] - ctr;
+		m.hem[q] = Vec3(dot(d, sd), dot(d, up), dot(d, fw));
+	}
+	return m;
+}
+
+struct RunStats {
+	float clear = 1e9f, vert = 0.0f, hoop = 0.0f, diag = 0.0f, lips = 0.0f;
+	int unresolved = 0, hoop_over = 0, jumps = 0;
+	std::string clear_where, hoop_where, diag_where, lips_where;
+	std::map<std::string, float> back, ahead; // per phase: front hem back from standing (most), ahead of the waist (least)
+};
+
+static const char *at(int i, int rows, char *buf) {
+	std::snprintf(buf, 32, "c%d r%d", i / rows, i % rows);
+	return buf;
+}
+
+// The clip changes of the course where the pose itself jumps: the jump's Jump_Start -> Jump_Loop at
+// 9.55 s (bench/course.gd pose(): the same weight, a different clip, in one frame).
+static bool clip_change(float t) {
+	return std::fabs(t - 9.55f) < 0.5f / 60.0f;
+}
+
+// continuity (d): a particle may move at most kLipschitz times the most a body point moved, plus kSlack
+constexpr float kLipschitz = 3.0f, kSlack = 0.002f;
+
+static RunStats run_course(FigureReference &f, const Vec3 &shift, float until, bool trace) {
+	RunStats rs;
+	const course::Course crs(until + 0.1f);
+	const float dt = 1.0f / 60.0f;
+	const int n = int(until * 60.0f);
+	std::vector<Vec3> prev_ref, now_ref, prev_roots(size_t(f.cols));
+	std::vector<RefShape> prev_shapes;
+	Vec3 stand[3];
+	int stand_n = 0;
+	char b1[32];
+	const Xform sx{ Quat(), shift };
+	// AF_REF_DUMP=<path>: every frame's reference in the figure's frame, one line per frame (exploring)
+	FILE *dump = std::getenv("AF_REF_DUMP") ? std::fopen(std::getenv("AF_REF_DUMP"), "w") : nullptr;
+	for (int fr = 0; fr <= n; fr++) {
+		const float t = fr * dt;
+		const Xform G = sx * crs.figure(t);
+		f.pose(G, blend_pose(crs.pose(t)));
+		const RefFrame m = measure(f, G, prev_ref, prev_shapes, prev_roots, now_ref);
+		if (dump != nullptr) {
+			std::fprintf(dump, "%.4f %s", t, course::label(t));
+			for (const Vec3 &p : now_ref) {
+				std::fprintf(dump, " %.5f %.5f %.5f", p.x, p.y, p.z);
+			}
+			std::fputc(10, dump);
+		}
+		rs.unresolved += f.ref.stats().unresolved;
+		rs.hoop_over += f.ref.stats().hoop_over;
+		char buf[96];
+		if (m.clear < rs.clear) {
+			rs.clear = m.clear;
+			std::snprintf(buf, sizeof(buf), "%.2f s %s", t, at(m.clear_at, f.rows, b1));
+			rs.clear_where = buf;
+		}
+		rs.vert = std::max(rs.vert, m.vert);
+		if (m.hoop > rs.hoop) {
+			rs.hoop = m.hoop;
+			std::snprintf(buf, sizeof(buf), "%.2f s %s %s", t, at(m.hoop_at, f.rows, b1), course::label(t));
+			rs.hoop_where = buf;
+		}
+		if (m.diag > rs.diag) {
+			rs.diag = m.diag;
+			std::snprintf(buf, sizeof(buf), "%.2f s %s %s", t, at(m.diag_at, f.rows, b1), course::label(t));
+			rs.diag_where = buf;
+		}
+		if (fr > 0 && !clip_change(t)) {
+			const float l = m.ref_move / std::max(m.body_move, 1e-4f);
+			if (m.ref_move > kLipschitz * m.body_move + kSlack) {
+				rs.jumps++;
+			}
+			if (m.ref_move > kSlack && l > rs.lips) {
+				rs.lips = l;
+				std::snprintf(buf, sizeof(buf), "%.3f s %s %.1f/%.1f mm %s", t, at(m.move_at, f.rows, b1), m.ref_move * 1000.0f, m.body_move * 1000.0f, course::label(t));
+				rs.lips_where = buf;
+			}
+		}
+		if (t >= 1.0f && t <= 1.5f) {
+			for (int q = 0; q < 3; q++) {
+				stand[q] = (stand[q] * float(stand_n) + m.hem[q]) / float(stand_n + 1);
+			}
+			stand_n++;
+		}
+		if (t > 1.5f) {
+			float back = 1e9f, ahead = -1e9f;
+			for (int q = 0; q < 3; q++) {
+				back = std::min(back, stand[q].z - m.hem[q].z);
+				ahead = std::max(ahead, m.hem[q].z);
+			}
+			const std::string ph = course::label(t);
+			rs.back[ph] = std::max(rs.back.count(ph) ? rs.back[ph] : -1e9f, back);
+			rs.ahead[ph] = std::min(rs.ahead.count(ph) ? rs.ahead[ph] : 1e9f, ahead);
+		}
+		if (trace && t >= (std::getenv("AF_T0") ? float(std::atof(std::getenv("AF_T0"))) : 0.0f) &&
+				t <= (std::getenv("AF_T1") ? float(std::atof(std::getenv("AF_T1"))) : 99.0f)) {
+			char b2[32], b3[32];
+			std::printf("t %.3f %-6s clear %6.1f mm (%s) vert %.3f hoop %.3f (%s) diag %.3f move %.1f/%.1f mm (%s) unres %d hoop_over %d\n", t, course::label(t), m.clear * 1000.0f,
+					at(m.clear_at, f.rows, b1), m.vert, m.hoop, at(m.hoop_at, f.rows, b2), m.diag, m.ref_move * 1000.0f, m.body_move * 1000.0f, at(m.move_at, f.rows, b3),
+					f.ref.stats().unresolved, f.ref.stats().hoop_over);
+		}
+		if (std::getenv("AF_REF_LIFTS") && std::fabs(t - float(std::atof(std::getenv("AF_REF_LIFTS")))) < 0.5f * dt) {
+			// exploring: every lifted segment of this frame, its clearance and its hoop to the next column
+			for (int c = 0; c < f.cols; c++) {
+				for (int j = 1; j < f.rows; j++) {
+					const float h = length(f.ref.position(c, j) - f.ref.position((c + 1) % f.cols, j)) / f.ref.hoop_rest(c, j);
+					if (f.ref.lift(c, j) > 0.01f || h > 1.02f) {
+						std::printf("L c%d r%d lift %.3f hoop %.3f pos %.3f %.3f %.3f\n", c, j, f.ref.lift(c, j), h, now_ref[size_t(c * f.rows + j)].x, now_ref[size_t(c * f.rows + j)].y, now_ref[size_t(c * f.rows + j)].z);
+					}
+				}
+			}
+		}
+		prev_ref = now_ref;
+		prev_shapes = f.shapes_fig;
+		const Xform inv = G.inverse();
+		for (int c = 0; c < f.cols; c++) {
+			prev_roots[size_t(c)] = inv * f.roots[size_t(c)];
+		}
+	}
+	if (dump != nullptr) {
+		std::fclose(dump);
+	}
+	return rs;
+}
+
+static float median(std::vector<float> v) {
+	std::sort(v.begin(), v.end());
+	return v.empty() ? 0.0f : v[v.size() / 2];
+}
+
+} // namespace
+
+TEST_CASE("reference: at rest it is the rest lattice, and the same input gives the same reference") {
+	FigureReference f;
+	// the figure standing as at rest: the frame the identity, the shapes where they are at rest
+	for (int c = 0; c < f.cols; c++) {
+		f.roots[size_t(c)] = f.rest[size_t(c * f.rows)];
+	}
+	for (int k = 0; k < FigureReference::kDrivers; k++) {
+		const figuredata::Volume &v = figuredata::kSkirtDrivers[k];
+		f.shapes[size_t(k)] = { v3(v.a), v3(v.b), v.ra, v.rb };
+	}
+	f.frame = Xform();
+	f.update();
+	float worst = 0.0f;
+	for (int i = 0; i < f.cols * f.rows; i++) {
+		worst = std::max(worst, length(f.ref.positions()[size_t(i)] - f.rest[size_t(i)]));
+	}
+	MESSAGE("rest pose: largest offset from the rest lattice ", worst * 1000.0f, " mm");
+	if (std::getenv("AF_TEST_VERBOSE")) {
+		for (int i = 0; i < f.cols * f.rows; i++) {
+			const float d = length(f.ref.positions()[size_t(i)] - f.rest[size_t(i)]);
+			if (d > 1e-4f) {
+				std::printf("c%d r%d off %.1f mm lift %.3f\n", i / f.rows, i % f.rows, d * 1000.0f, f.ref.lift(i / f.rows, i % f.rows));
+			}
+		}
+	}
+	CHECK(worst < 1e-4f);
+	// no history: a different frame in between does not change the result
+	const course::Course crs(10.0f);
+	f.pose(crs.figure(6.5f), blend_pose(crs.pose(6.5f)));
+	const std::vector<Vec3> a = f.ref.positions();
+	f.pose(crs.figure(9.4f), blend_pose(crs.pose(9.4f)));
+	f.pose(crs.figure(6.5f), blend_pose(crs.pose(6.5f)));
+	bool same = true;
+	for (size_t i = 0; i < a.size(); i++) {
+		same = same && a[i].x == f.ref.positions()[i].x && a[i].y == f.ref.positions()[i].y && a[i].z == f.ref.positions()[i].z;
+	}
+	CHECK(same);
+}
+
+// M1 (docs/DESIGN.md 9) is not passed yet: the construction of 3.3 and 3.4 leaves the hoop stretched where
+// a leg pushes the cloth out of its rest radius (docs/DESIGN.md 0), so the judgement is reported, not required
+TEST_CASE("reference: the course on the measuring figure, 32 perturbations: outside, not stretched, hoop, continuous" * doctest::may_fail()) {
+	const std::vector<Perturbation> perts = perturbations32();
+	const int only = std::getenv("AF_ONLY") ? std::atoi(std::getenv("AF_ONLY")) : -1;
+	const bool trace = std::getenv("AF_TEST_VERBOSE") != nullptr;
+	std::vector<float> clear, vert, hoop, diag, lips, back_run, back_stop, back_jump, ahead_min;
+	int unresolved = 0, hoop_over = 0, jumps = 0;
+	for (int k = 0; k < int(perts.size()); k++) {
+		if (only >= 0 && k != only) {
+			continue;
+		}
+		FigureReference f;
+		f.grow = perts[size_t(k)].grow;
+		const RunStats r = run_course(f, perts[size_t(k)].shift, 15.2f, trace);
+		clear.push_back(r.clear);
+		vert.push_back(r.vert);
+		hoop.push_back(r.hoop);
+		diag.push_back(r.diag);
+		lips.push_back(r.lips);
+		unresolved += r.unresolved;
+		hoop_over += r.hoop_over;
+		jumps += r.jumps;
+		back_run.push_back(r.back.at("run"));
+		back_stop.push_back(r.back.at("stop"));
+		back_jump.push_back(r.back.at("jump"));
+		float am = 1e9f;
+		for (const char *ph : { "walk", "turn", "run", "stop", "jump" }) {
+			am = std::min(am, r.ahead.at(ph));
+		}
+		ahead_min.push_back(am);
+		char line[640];
+		std::snprintf(line, sizeof(line),
+				"run %d: clear %.2f mm (%s) | vert %.4f | hoop %.4f (%s) | diag %.3f (%s) | move/body %.2f (%s) jumps %d | unresolved %d hoop_over %d | back run %.1f stop %.1f jump %.1f crouch %.1f cm, ahead min %.1f cm",
+				k, r.clear * 1000.0f, r.clear_where.c_str(), r.vert, r.hoop, r.hoop_where.c_str(), r.diag, r.diag_where.c_str(), r.lips, r.lips_where.c_str(), r.jumps, r.unresolved, r.hoop_over,
+				r.back.at("run") * 100.0f, r.back.at("stop") * 100.0f, r.back.at("jump") * 100.0f, r.back.at("crouch") * 100.0f, am * 100.0f);
+		MESSAGE(line);
+	}
+	auto worst_min = [](const std::vector<float> &v) { return *std::min_element(v.begin(), v.end()); };
+	auto worst_max = [](const std::vector<float> &v) { return *std::max_element(v.begin(), v.end()); };
+	char sum[512];
+	std::snprintf(sum, sizeof(sum),
+			"%d runs (worst / median): clear %.2f / %.2f mm | vert %.4f | hoop %.4f / %.4f | diag %.3f / %.3f | move/body %.2f / %.2f, jumps %d | unresolved %d, hoop_over %d | back run %.1f stop %.1f jump %.1f cm | ahead min %.1f cm",
+			int(clear.size()), worst_min(clear) * 1000.0f, median(clear) * 1000.0f, worst_max(vert), worst_max(hoop), median(hoop), worst_max(diag), median(diag), worst_max(lips), median(lips), jumps,
+			unresolved, hoop_over, worst_max(back_run) * 100.0f, worst_max(back_stop) * 100.0f, worst_max(back_jump) * 100.0f, worst_min(ahead_min) * 100.0f);
+	MESSAGE(sum);
+	CHECK(worst_min(clear) >= -1e-5f); // (a)
+	CHECK(worst_max(vert) <= 1.0001f); // (b) down the columns
+	CHECK(worst_max(hoop) <= 1.02f); // (b), (c) across the rows
+	CHECK(worst_max(diag) <= 1.02f); // (b) the cells' diagonals
+	CHECK(jumps == 0); // (d)
+	CHECK(unresolved == 0);
+	CHECK(worst_max(back_run) <= 0.15f);
+	CHECK(worst_max(back_stop) <= 0.15f);
+	CHECK(worst_max(back_jump) <= 0.15f);
+	CHECK(worst_min(ahead_min) > 0.0f);
+}
+
+TEST_CASE("reference: time per frame on the course (one thread)" * doctest::may_fail()) {
+	FigureReference f;
+	const course::Course crs(15.3f);
+	const int n = int(15.2f * 60.0f);
+	const int reps = std::getenv("AF_REPS") ? std::atoi(std::getenv("AF_REPS")) : 20;
+	std::vector<float> us;
+	long steps = 0;
+	int frames = 0;
+	for (int fr = 0; fr <= n; fr++, frames++) {
+		const float t = fr / 60.0f;
+		f.inputs(crs.figure(t), blend_pose(crs.pose(t)));
+		const auto t0 = std::chrono::steady_clock::now();
+		for (int k = 0; k < reps; k++) {
+			f.update();
+		}
+		const auto t1 = std::chrono::steady_clock::now();
+		us.push_back(float(std::chrono::duration<double, std::micro>(t1 - t0).count() / reps));
+		steps += f.ref.stats().steps;
+	}
+	std::vector<float> s = us;
+	std::sort(s.begin(), s.end());
+	double mean = 0.0;
+	for (float v : us) {
+		mean += v;
+	}
+	mean /= double(us.size());
+	const float p99 = s[size_t(std::ceil(0.99 * s.size())) - 1];
+	MESSAGE("reference (", f.cols, " x ", f.rows, ", ", FigureReference::kDrivers, " shapes): mean ", mean, " us, median ", s[s.size() / 2], " us, p99 ", p99, " us, max ", s.back(),
+			" us; shape tests per frame ", double(steps) / double(frames));
+	CHECK(p99 <= 40.0f);
+}
+
+namespace {
+
+// A lattice as an author's bones give it (UnityChanKAGURA's skirt: 11 columns of 4 to 6 rows): `cols`
+// columns spread over `span` (2 pi: a closed ring; less: open at the front), each from a waistband of
+// radius 0.15 m at y = 0 down to a hem of radius 0.24 m at y = -0.42 m, in its own number of rows (11
+// columns: 13 cm apart at the hem). Two thigh capsules (radius 0.08 m) hang from hip joints 0.06 m to
+// the sides and 0.12 m under the waistband, swung forward (about +X) by `swing_l` and `swing_r`.
+struct AuthoredSkirt {
+	Reference ref;
+	ReferenceSettings rs;
+	std::vector<int> rows;
+	std::vector<Vec3> rest, roots;
+	bool closed = true;
+	float span = 2.0f * kPi;
+
+	AuthoredSkirt(const std::vector<int> &rows_per_column, bool ring) : rows(rows_per_column), closed(ring) {
+		const int cols = int(rows.size());
+		span = closed ? 2.0f * kPi : 2.0f * kPi * 300.0f / 360.0f;
+		for (int c = 0; c < cols; c++) {
+			// front centre (+Z) at the middle of the open side; the columns spread evenly over the span
+			const float a = closed ? 2.0f * kPi * float(c) / float(cols) : kPi + 0.5f * span * (2.0f * float(c) / float(cols - 1) - 1.0f);
+			for (int r = 0; r < rows[size_t(c)]; r++) {
+				const float t = float(r) / float(rows[size_t(c)] - 1);
+				const float rad = 0.15f + 0.09f * t;
+				rest.push_back(Vec3(rad * std::sin(a), -0.42f * t, rad * std::cos(a)));
+			}
+			roots.push_back(rest[rest.size() - size_t(rows[size_t(c)])]);
+		}
+		ref.build(rest, rows, closed);
+	}
+	static std::vector<RefShape> legs(float swing_l, float swing_r) {
+		std::vector<RefShape> out;
+		for (int s = 0; s < 2; s++) {
+			const Vec3 hip(s == 0 ? 0.06f : -0.06f, -0.12f, 0.0f);
+			const Quat q = Quat::from_axis_angle(Vec3(1, 0, 0), -(s == 0 ? swing_l : swing_r));
+			out.push_back({ hip + q.rotate(Vec3(0.0f, -0.08f, 0.0f)), hip + q.rotate(Vec3(0.0f, -0.40f, 0.0f)), 0.08f, 0.08f });
+		}
+		return out;
+	}
+	void pose(float swing_l, float swing_r) {
+		const std::vector<RefShape> sh = legs(swing_l, swing_r);
+		ref.update(Xform(), roots.data(), sh.data(), int(sh.size()), rs);
+	}
+	// least (distance - margin) of the particles below the roots over the shapes
+	float clear(float swing_l, float swing_r) const {
+		const std::vector<RefShape> sh = legs(swing_l, swing_r);
+		float worst = 1e9f;
+		for (int c = 0; c < ref.columns(); c++) {
+			for (int r = 1; r < ref.rows(c); r++) {
+				for (const RefShape &s : sh) {
+					float rad;
+					worst = std::min(worst, Reference::shape_distance(s, ref.position(c, r), rad) - ref.margin(c, r, rad, rs));
+				}
+			}
+		}
+		return worst;
+	}
+	float vert() const {
+		float worst = 0.0f;
+		for (int c = 0; c < ref.columns(); c++) {
+			for (int r = 1; r < ref.rows(c); r++) {
+				const float l0 = length(rest[size_t(ref.index(c, r))] - rest[size_t(ref.index(c, r - 1))]);
+				worst = std::max(worst, std::fabs(length(ref.position(c, r) - ref.position(c, r - 1)) / l0 - 1.0f));
+			}
+		}
+		return worst;
+	}
+	float hoop() const {
+		float worst = 0.0f;
+		for (int c = 0; c < ref.columns(); c++) {
+			const int c2 = ref.next_column(c);
+			for (int r = 0; c2 >= 0 && r < std::min(ref.rows(c), ref.rows(c2)); r++) {
+				worst = std::max(worst, length(ref.position(c, r) - ref.position(c2, r)) / ref.hoop_rest(c, r));
+			}
+		}
+		return worst;
+	}
+};
+
+static void sweep_authored(AuthoredSkirt &s, const std::string &name) {
+	s.pose(0.0f, 0.0f);
+	float at_rest = 0.0f;
+	for (size_t i = 0; i < s.rest.size(); i++) {
+		at_rest = std::max(at_rest, length(s.ref.positions()[i] - s.rest[i]));
+	}
+	CHECK(at_rest < 1e-4f);
+	// a stride: the left thigh forward to 80 degrees, the right back to 30, in 400 steps
+	float clear = 1e9f, vert = 0.0f, hoop = 0.0f, lips = 0.0f;
+	int unresolved = 0;
+	std::vector<Vec3> prev;
+	const int n = 400;
+	for (int k = 0; k <= n; k++) {
+		const float u = float(k) / float(n);
+		const float sl = 1.4f * u, sr = -0.52f * u;
+		s.pose(sl, sr);
+		unresolved += s.ref.stats().unresolved;
+		clear = std::min(clear, s.clear(sl, sr));
+		vert = std::max(vert, s.vert());
+		hoop = std::max(hoop, s.hoop());
+		if (!prev.empty()) {
+			float move = 0.0f;
+			for (size_t i = 0; i < prev.size(); i++) {
+				move = std::max(move, length(s.ref.positions()[i] - prev[i]));
+			}
+			// the knee end of the thigh moves 0.40 * 1.4 / n per step
+			lips = std::max(lips, move / (0.40f * 1.4f / float(n)));
+		}
+		prev = s.ref.positions();
+	}
+	float sag = 0.0f;
+	for (int c = 0; c < s.ref.columns(); c++) {
+		sag = std::max(sag, s.ref.margin(c, s.ref.rows(c) - 1, 0.1f, s.rs) - s.rs.particle_radius);
+	}
+	MESSAGE(name, ": at rest ", at_rest * 1000.0f, " mm off; over the stride: clear ", clear * 1000.0f, " mm, column edges off rest by ", vert, ", hoop ", hoop,
+			", particle move / knee move ", lips, ", unresolved ", unresolved, "; the hem's sag over a 10 cm shape widens the margin by ", sag * 1000.0f, " mm");
+	CHECK(clear >= -1e-5f);
+	CHECK(vert < 1e-4f);
+	CHECK(unresolved == 0);
+}
+
+} // namespace
+
+TEST_CASE("reference: an author's lattice, columns of 4 to 6 rows, closed ring") {
+	AuthoredSkirt s({ 5, 4, 6, 5, 4, 6, 5, 4, 6, 5, 4 }, true);
+	// 11 columns round the hem 13 cm apart: the margin there grows by c^2 / 8r (the longest edge at the
+	// particle: across to column 1's hem row, which is row 3)
+	const Vec3 h0 = s.rest[size_t(s.ref.index(0, 4))], h1 = s.rest[size_t(s.ref.index(1, 3))];
+	const float c = length(h0 - h1);
+	MESSAGE("hem spacing ", c * 100.0f, " cm, margin over a 10 cm shape ", s.ref.margin(0, 4, 0.1f, s.rs) * 1000.0f, " mm");
+	CHECK(s.ref.margin(0, 4, 0.1f, s.rs) - s.rs.particle_radius >= c * c / 0.8f - 1e-6f);
+	// a row the next column does not reach has no hoop
+	CHECK(s.ref.hoop_rest(0, 4) == 0.0f);
+	CHECK(s.ref.hoop_rest(0, 3) > 0.0f);
+	sweep_authored(s, "closed, 11 columns of 4 to 6 rows");
+}
+
+TEST_CASE("reference: an author's lattice open at the front") {
+	AuthoredSkirt s({ 5, 5, 6, 6, 6, 6, 6, 5, 5 }, false);
+	CHECK(s.ref.next_column(s.ref.columns() - 1) == -1);
+	CHECK(s.ref.hoop_rest(s.ref.columns() - 1, 2) == 0.0f);
+	sweep_authored(s, "open, 9 columns over 300 degrees");
+	// the open edges keep finite normals that point away from the legs' side
+	for (int c : { 0, s.ref.columns() - 1 }) {
+		for (int r = 0; r < s.ref.rows(c); r++) {
+			const Vec3 n = s.ref.normals()[size_t(s.ref.index(c, r))];
+			CHECK(std::fabs(length(n) - 1.0f) < 1e-4f);
+		}
+	}
+}

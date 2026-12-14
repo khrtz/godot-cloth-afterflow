@@ -33,7 +33,7 @@ if tests:
     tenv = core_env.Clone()
     tenv.Append(CPPDEFINES=["AF_CORE_TESTS"])
     cobjs = [tenv.Object("build/tests/" + os.path.splitext(os.path.basename(str(s)))[0] + tenv["OBJSUFFIX"], s) for s in core_sources]
-    tobjs = [tenv.Object("build/tests/" + n + tenv["OBJSUFFIX"], "tests/core/" + n + ".cpp") for n in ("test_solver", "test_cloth")]
+    tobjs = [tenv.Object("build/tests/" + n + tenv["OBJSUFFIX"], "tests/core/" + n + ".cpp") for n in ("test_solver", "test_cloth", "test_reference")]
     prog = tenv.Program("build/tests/af_core_tests", cobjs + tobjs)
     Default(prog)
     bobjs = cobjs + [tenv.Object("build/tests/bench_core" + tenv["OBJSUFFIX"], "tests/core/bench_core.cpp")]
