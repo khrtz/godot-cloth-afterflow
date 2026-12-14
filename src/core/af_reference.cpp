@@ -140,6 +140,62 @@ float Reference::shape_distance(const RefShape &sh, const Vec3 &p, float &radius
 	return length(p - lerp(sh.a, sh.b, t)) - radius;
 }
 
+namespace {
+
+// the segment at X (depth 0 to sqrt(s^2 - X^2)) misses the disk (centre ax, yc; radius r)
+bool segment_clear(float X, float s, float ax, float yc, float r) {
+	const float Y = std::sqrt(std::max(0.0f, s * s - X * X));
+	const float dy = yc > Y ? yc - Y : (yc < 0.0f ? -yc : 0.0f);
+	return (X - ax) * (X - ax) + dy * dy >= r * r;
+}
+
+} // namespace
+
+float Reference::least_reach(const RefShape &sh, const Vec3 &o, const Vec3 &u, const Vec3 &v, float s, float a, float b) {
+	const Vec3 w = normalized(cross(v, u), any_perpendicular(u));
+	const float rmin = std::max(std::min(sh.ra, sh.rb), 1e-3f);
+	const float len = length(sh.b - sh.a);
+	const float step = 0.5f * rmin;
+	const int n = len > 1e-6f ? int(std::ceil(len / step)) + 1 : 1;
+	const float dent = rmin - std::sqrt(std::max(0.0f, rmin * rmin - 0.25f * step * step));
+	float best = -1e30f;
+	for (int k = 0; k < n; k++) {
+		const float t = n > 1 ? float(k) / float(n - 1) : 0.0f;
+		const Vec3 c = lerp(sh.a, sh.b, t) - o;
+		const float r0 = sh.ra + (sh.rb - sh.ra) * t;
+		const float R = r0 + a + b / std::max(r0, 0.02f) + dent;
+		const float d = dot(c, w);
+		if (std::fabs(d) >= R) {
+			continue;
+		}
+		const float r = std::sqrt(R * R - d * d);
+		const float ax = dot(c, v), yc = dot(c, u);
+		if (ax + r <= 0.0f || yc - r >= s || yc + r <= 0.0f) {
+			continue; // behind the root, out of reach below, above the root
+		}
+		// the outer side: clear from X on outward; X past the disk (ax + r) always is. From the disk's
+		// centre line outward the clearance only grows (the segment shortens, the disk falls behind), so
+		// a bisection finds the edge; inward of it only where the row passes over the disk's top
+		const float x0 = std::max(ax, 0.0f);
+		float lo, hi = ax + r;
+		if (segment_clear(x0, s, ax, yc, r)) {
+			lo = 0.0f;
+			hi = x0;
+			if (segment_clear(0.0f, s, ax, yc, r)) {
+				continue;
+			}
+		} else {
+			lo = x0;
+		}
+		for (int it = 0; it < 14; it++) {
+			const float m = 0.5f * (lo + hi);
+			(segment_clear(m, s, ax, yc, r) ? hi : lo) = m;
+		}
+		best = std::max(best, hi);
+	}
+	return best;
+}
+
 float Reference::margin(int c, int r, float radius, const ReferenceSettings &s) const {
 	return s.particle_radius + sag_c2_[size_t(index(c, r))] / (8.0f * std::max(radius, 0.02f));
 }

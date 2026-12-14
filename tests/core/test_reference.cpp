@@ -54,7 +54,8 @@ struct FigureReference {
 		inputs(G, cp);
 		update();
 	}
-	void update() { ref.update(frame, roots.data(), shapes.data(), kDrivers, rs); }
+	// (AF_REF_NOSHAPES, exploring: the hung rest lattice, for pictures of what the shapes have to push)
+	void update() { ref.update(frame, roots.data(), shapes.data(), std::getenv("AF_REF_NOSHAPES") ? 0 : kDrivers, rs); }
 	// the reference's inputs: the group's frame (the pelvis), the waistband, the driver shapes
 	void inputs(const Xform &G, const ClipPose &cp) {
 		const FigurePose fp(cp);
@@ -73,6 +74,106 @@ struct FigureReference {
 		}
 	}
 };
+
+// The geometric lower bound of each row's hoop (docs/DESIGN.md 3, step 4): the shortest ring round what
+// the row has to keep out of, seen down the group's axis (the perimeter of the convex hull), over the sum
+// of the row's hoop limits: the hung ring, and round the waistband every 2 degrees the least distance out
+// the row can be clear of the driver shapes (Reference::least_reach, the shapes grown by the particle's
+// radius; the root and the path length taken between the two nearest columns). A row above 1 cannot be
+// within its limits however the reference is made.
+static float hull_perimeter(std::vector<std::pair<float, float>> p) {
+	if (p.size() < 3) {
+		return 0.0f;
+	}
+	std::sort(p.begin(), p.end());
+	auto turn = [](const std::pair<float, float> &o, const std::pair<float, float> &a, const std::pair<float, float> &b) {
+		return (a.first - o.first) * (b.second - o.second) - (a.second - o.second) * (b.first - o.first);
+	};
+	std::vector<std::pair<float, float>> h(2 * p.size());
+	size_t k = 0;
+	for (size_t i = 0; i < p.size(); i++) {
+		while (k >= 2 && turn(h[k - 2], h[k - 1], p[i]) <= 0.0f) {
+			k--;
+		}
+		h[k++] = p[i];
+	}
+	for (size_t i = p.size() - 1, t = k + 1; i > 0; i--) {
+		while (k >= t && turn(h[k - 2], h[k - 1], p[i - 1]) <= 0.0f) {
+			k--;
+		}
+		h[k++] = p[i - 1];
+	}
+	float per = 0.0f;
+	for (size_t i = 0; i + 1 < k; i++) {
+		per += std::hypot(h[i + 1].first - h[i].first, h[i + 1].second - h[i].second);
+	}
+	return per;
+}
+
+// per row (index = row): the bound, from the figure's current inputs (FigureReference::inputs)
+static std::vector<float> hoop_bounds(const FigureReference &f) {
+	const Vec3 u = normalized(f.rs.gravity_dir, Vec3(0, -1, 0)); // hang 1: the axis is the gravity
+	const Vec3 e1 = any_perpendicular(u), e2 = cross(u, e1);
+	const Quat q = rotation_between(f.frame.rot.rotate(Vec3(0, -1, 0)), u);
+	Vec3 C;
+	for (const Vec3 &r : f.roots) {
+		C += r;
+	}
+	C = C / float(f.cols);
+	std::vector<float> out(size_t(f.rows), 0.0f);
+	std::vector<float> path(size_t(f.cols), 0.0f); // each column's path length from its root to the row
+	for (int r = 1; r < f.rows; r++) {
+		std::vector<std::pair<float, float>> pts;
+		float limits = 0.0f;
+		for (int c = 0; c < f.cols; c++) {
+			path[size_t(c)] += length(f.rest[size_t(c * f.rows + r)] - f.rest[size_t(c * f.rows + r - 1)]);
+			const Vec3 hung = f.roots[size_t(c)] + q.rotate(f.frame.rot.rotate(f.rest[size_t(c * f.rows + r)] - f.rest[size_t(c * f.rows)])) - C;
+			pts.push_back({ dot(hung, e1), dot(hung, e2) });
+			limits += f.ref.hoop_limit(c, r, f.rs);
+		}
+		for (int a = 0; a < 180; a++) {
+			// between two columns' roots, by angle round the waistband's centre
+			const float phi = 2.0f * kPi * float(a) / 180.0f;
+			const Vec3 v = e1 * std::cos(phi) + e2 * std::sin(phi);
+			int c0 = 0;
+			float best = -2.0f;
+			for (int c = 0; c < f.cols; c++) {
+				const Vec3 d = normalized(f.roots[size_t(c)] - C - u * dot(f.roots[size_t(c)] - C, u));
+				const Vec3 dn = normalized(f.roots[size_t((c + 1) % f.cols)] - C - u * dot(f.roots[size_t((c + 1) % f.cols)] - C, u));
+				// v between d and dn (counter-clockwise either way round)
+				const float s1 = dot(cross(d, v), u), s2 = dot(cross(v, dn), u), s3 = dot(cross(d, dn), u);
+				const float score = (s1 * s3 >= 0.0f && s2 * s3 >= 0.0f) ? 1.0f : dot(d, v) - 1.0f;
+				if (score > best) {
+					best = score;
+					c0 = c;
+				}
+			}
+			const int c1 = (c0 + 1) % f.cols;
+			const Vec3 p0 = f.roots[size_t(c0)] - C, p1 = f.roots[size_t(c1)] - C;
+			const float a0 = std::atan2(dot(p0, e2), dot(p0, e1)), a1 = std::atan2(dot(p1, e2), dot(p1, e1));
+			float span = a1 - a0, at = phi - a0;
+			span -= 2.0f * kPi * std::floor(span / (2.0f * kPi));
+			at -= 2.0f * kPi * std::floor(at / (2.0f * kPi));
+			const float k = span > 1e-6f ? std::min(1.0f, at / span) : 0.0f;
+			const Vec3 root = C + lerp(p0, p1, k);
+			const float sk = (1.0f - k) * path[size_t(c0)] + k * path[size_t(c1)];
+			const Vec3 o = root - u * dot(root - C, u);
+			float x = -1e30f;
+			for (const RefShape &sh : f.shapes) {
+				x = std::max(x, Reference::least_reach(sh, root, u, v, sk, f.rs.particle_radius, 0.0f));
+			}
+			if (x > sk && std::getenv("AF_BOUND_REACH")) { // exploring
+				std::printf("unreachable r%d phi %d x %.3f s %.3f\n", r, a * 2, x, sk);
+			}
+			if (x > -1e29f) {
+				const Vec3 p = o - C + v * x;
+				pts.push_back({ dot(p, e1), dot(p, e2) });
+			}
+		}
+		out[size_t(r)] = hull_perimeter(pts) / limits;
+	}
+	return out;
+}
 
 // One frame's measures of the reference (figure frame where it matters).
 struct RefFrame {
@@ -656,4 +757,47 @@ TEST_CASE("reference: a thigh swung forward in fine steps moves the reference co
 	}
 	MESSAGE("24 x 10 ring, thigh to 80 degrees in ", n, " steps: largest particle move / knee move ", lips, " (step ", at, ")");
 	CHECK(lips <= 4.0f);
+}
+
+// docs/DESIGN.md 3, step 4: the geometric lower bound of the hoop over the course (run 0), per phase
+TEST_CASE("reference: the geometric lower bound of the hoop over the course") {
+	FigureReference f;
+	const course::Course crs(15.3f);
+	std::map<std::string, int> over, frames;
+	std::map<std::string, float> worst;
+	std::map<std::string, std::string> where;
+	FILE *dump = std::getenv("AF_BOUND_DUMP") ? std::fopen(std::getenv("AF_BOUND_DUMP"), "w") : nullptr; // exploring
+	for (int fr = 0; fr <= int(15.2f * 60.0f); fr++) {
+		const float t = float(fr) / 60.0f;
+		f.inputs(crs.figure(t), blend_pose(crs.pose(t)));
+		const std::vector<float> b = hoop_bounds(f);
+		const std::string ph = course::label(t);
+		frames[ph]++;
+		int at = 0;
+		for (int r = 1; r < f.rows; r++) {
+			at = b[size_t(r)] > b[size_t(at)] ? r : at;
+		}
+		if (b[size_t(at)] > 1.0f) {
+			over[ph]++;
+		}
+		if (b[size_t(at)] > worst[ph]) {
+			worst[ph] = b[size_t(at)];
+			char buf[64];
+			std::snprintf(buf, sizeof(buf), "%.2f s row %d", t, at);
+			where[ph] = buf;
+		}
+		if (dump != nullptr) {
+			std::fprintf(dump, "%.4f %s", t, ph.c_str());
+			for (float x : b) {
+				std::fprintf(dump, " %.4f", x);
+			}
+			std::fputc(10, dump);
+		}
+	}
+	if (dump != nullptr) {
+		std::fclose(dump);
+	}
+	for (const auto &e : frames) {
+		MESSAGE(e.first, ": frames ", e.second, ", bound over 1 in ", over[e.first], ", worst ", worst[e.first], " (", where[e.first], ")");
+	}
 }

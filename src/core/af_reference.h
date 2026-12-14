@@ -108,6 +108,15 @@ public:
 
 	// signed distance of p to a shape (< 0 inside) and the shape's radius at its nearest point
 	static float shape_distance(const RefShape &sh, const Vec3 &p, float &radius);
+	// The obstacle field of a row (docs/DESIGN.md 3, step 4 (1)): the least distance X out from a column's
+	// root o (along v, in the plane of v and u, u down the group) such that the row's particle, at path
+	// length s from the root, is clear of the shape however its column bends: the particle is somewhere
+	// on the segment at X from depth 0 (the root) to sqrt(s^2 - X^2) (a straight column), and every
+	// point of that segment, and of those further out, is outside the shape's radius r grown by
+	// a + b / max(r, 2 cm) (the margin: the particle's radius and the sag). Only the outer side counts:
+	// the row goes round a shape or over it, never inside between shapes. The capsule is taken as spheres
+	// half its least radius apart, each grown by the dent between two. -1e30: the shape does not matter.
+	static float least_reach(const RefShape &sh, const Vec3 &o, const Vec3 &u, const Vec3 &v, float s, float a, float b);
 
 private:
 	// least (distance - margin) of p over the shapes particle i may meet this frame; worst: that shape
