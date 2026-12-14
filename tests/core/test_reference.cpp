@@ -409,6 +409,72 @@ static float median(std::vector<float> v) {
 
 } // namespace
 
+TEST_CASE("reference: a tapered capsule's distance is that of the union of its spheres") {
+	// against the spheres 1/4000 of the axis apart, at points round shapes that taper either way, with one
+	// end a point, and one sphere holding the other; the radius is the nearest sphere's
+	const RefShape shapes[] = {
+		{ Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, -0.3f, 0.05f), 0.07f, 0.03f },
+		{ Vec3(0.1f, 0.2f, 0.0f), Vec3(0.12f, 0.0f, 0.0f), 0.02f, 0.065f },
+		{ Vec3(0.0f, 0.0f, 0.0f), Vec3(0.2f, 0.0f, 0.0f), 0.05f, 0.005f },
+		{ Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.02f, 0.0f), 0.06f, 0.03f },
+		{ Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 0.1f), 0.04f, 0.04f },
+	};
+	float worst = 0.0f, worst_r = 0.0f;
+	uint32_t seed = 7;
+	auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24) - 0.5f; };
+	for (const RefShape &sh : shapes) {
+		for (int k = 0; k < 2000; k++) {
+			const Vec3 p = lerp(sh.a, sh.b, 0.5f) + Vec3(rnd(), rnd(), rnd()) * 0.5f;
+			float best = 1e30f, best_r = 0.0f;
+			for (int j = 0; j <= 4000; j++) {
+				const float t = float(j) / 4000.0f, r = sh.ra + (sh.rb - sh.ra) * t;
+				const float d = length(p - lerp(sh.a, sh.b, t)) - r;
+				if (d < best) {
+					best = d;
+					best_r = r;
+				}
+			}
+			float rad = 0.0f;
+			const float d = Reference::shape_distance(sh, p, rad);
+			worst = std::max(worst, std::fabs(d - best));
+			worst_r = std::max(worst_r, std::fabs(rad - best_r));
+		}
+	}
+	MESSAGE("distance off by ", worst * 1e6f, " um, radius by ", worst_r * 1e6f, " um");
+	CHECK(worst < 1e-5f);
+	CHECK(worst_r < 1e-4f);
+}
+
+TEST_CASE("reference: a disk's reach is the outermost X at which the column's segment meets it") {
+	// against the segments 1/20000 of s apart: the segment at X runs from depth 0 to sqrt(s^2 - X^2)
+	uint32_t seed = 11;
+	auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1 << 24); };
+	int met = 0;
+	float worst = 0.0f;
+	for (int k = 0; k < 4000; k++) {
+		const float s = 0.05f + 0.4f * rnd(), ax = -0.1f + 0.5f * rnd(), yc = -0.1f + 0.5f * rnd(), r = 0.005f + 0.1f * rnd();
+		float sup = -1e30f;
+		const int n = 20000;
+		for (int j = 0; j <= n; j++) {
+			const float X = s * float(j) / float(n), Y = std::sqrt(std::max(0.0f, s * s - X * X));
+			const float dy = yc > Y ? yc - Y : (yc < 0.0f ? -yc : 0.0f);
+			if ((X - ax) * (X - ax) + dy * dy < r * r) {
+				sup = X;
+			}
+		}
+		const float x = Reference::disk_reach(ax, yc, r, s);
+		if (sup > -1e29f) {
+			met++;
+			// past the segments' reach (X > s) the disk is met out to its side
+			worst = std::max(worst, std::fabs(std::min(x, s) - sup) - s / float(n));
+		} else {
+			worst = std::max(worst, x > -1e29f && x <= s ? 1.0f : 0.0f);
+		}
+	}
+	MESSAGE(met, " of 4000 disks met; reach off by ", worst * 1e6f, " um");
+	CHECK(worst < 2e-5f);
+}
+
 TEST_CASE("reference: at rest it is the rest lattice, and the same input gives the same reference") {
 	FigureReference f;
 	// the figure standing as at rest: the frame the identity, the shapes where they are at rest

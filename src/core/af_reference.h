@@ -106,8 +106,11 @@ public:
 	float margin(int c, int r, float radius, const ReferenceSettings &s) const;
 	const ReferenceStats &stats() const { return stats_; }
 
-	// signed distance of p to a shape (< 0 inside) and the shape's radius at its nearest point
+	// signed distance of p to a shape (< 0 inside) and the shape's radius at its nearest point. A shape is
+	// a tapered capsule (round cone): the union of the spheres along a-b, radius ra at a to rb at b.
 	static float shape_distance(const RefShape &sh, const Vec3 &p, float &radius);
+	// the place (0 at a, 1 at b) of the shape's sphere p is nearest
+	static float round_cone_t(const RefShape &sh, const Vec3 &p);
 	// The obstacle field of a row (docs/DESIGN.md 3, step 4 (1)): the least distance X out from a column's
 	// root o (along v, in the plane of v and u, u down the group) such that the row's particle, at path
 	// length s from the root, is clear of the shape however its column bends: the particle is somewhere
@@ -117,6 +120,9 @@ public:
 	// the row goes round a shape or over it, never inside between shapes. The capsule is taken as spheres
 	// half its least radius apart, each grown by the dent between two. -1e30: the shape does not matter.
 	static float least_reach(const RefShape &sh, const Vec3 &o, const Vec3 &u, const Vec3 &v, float s, float a, float b);
+	// one sphere's part of it: the X past which the segment at X (depth 0 to sqrt(s^2 - X^2)) misses the
+	// disk of centre ax out, yc down and radius r (-1e30: it never meets it)
+	static float disk_reach(float ax, float yc, float r, float s);
 
 private:
 	// least (distance - margin) of p over the shapes particle i may meet this frame; worst: that shape

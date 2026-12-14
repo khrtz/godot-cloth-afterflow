@@ -134,22 +134,84 @@ void Reference::build(const std::vector<Vec3> &rest, const std::vector<int> &row
 	normal_sign_ = s < 0.0f ? -1.0f : 1.0f;
 }
 
+// The tapered capsule is the union of the spheres along a-b (radius ra at a to rb at b). Of those, p is
+// nearest (least |p - c(t)| - r(t)) the one whose centre's direction to p makes the angle asin((ra - rb) / L)
+// with the normal to the axis: at axial place y and distance x from the axis, t = (y - x s / sqrt(1 - s^2)) / L
+// with s = (ra - rb) / L, clamped to [0, 1] (|p - c(t)| - r(t) is convex in t). One sphere holding the
+// other (|ra - rb| >= L): the larger.
+float Reference::round_cone_t(const RefShape &sh, const Vec3 &p) {
+	const Vec3 ab = sh.b - sh.a;
+	const float L = length(ab);
+	const float s = L > 1e-9f ? (sh.ra - sh.rb) / L : 0.0f;
+	if (L <= 1e-9f || std::fabs(s) >= 1.0f) {
+		return sh.ra >= sh.rb ? 0.0f : 1.0f;
+	}
+	const Vec3 e = ab / L;
+	const float y = dot(p - sh.a, e);
+	const float x = length(perpendicular_part(p - sh.a, e));
+	return std::clamp((y - x * s / std::sqrt(1.0f - s * s)) / L, 0.0f, 1.0f);
+}
+
 float Reference::shape_distance(const RefShape &sh, const Vec3 &p, float &radius) {
-	const float t = closest_t_on_segment(sh.a, sh.b, p);
+	const float t = round_cone_t(sh, p);
 	radius = sh.ra + (sh.rb - sh.ra) * t;
 	return length(p - lerp(sh.a, sh.b, t)) - radius;
 }
 
-namespace {
-
-// the segment at X (depth 0 to sqrt(s^2 - X^2)) misses the disk (centre ax, yc; radius r)
-bool segment_clear(float X, float s, float ax, float yc, float r) {
-	const float Y = std::sqrt(std::max(0.0f, s * s - X * X));
-	const float dy = yc > Y ? yc - Y : (yc < 0.0f ? -yc : 0.0f);
-	return (X - ax) * (X - ax) + dy * dy >= r * r;
+// The X out from the root past which the column's segment at X (depth 0 to sqrt(s^2 - X^2)) misses the
+// disk (centre ax out, yc down; radius r): the outermost X at which it meets it. Where the segment meets
+// the disk changes only where its lower end, on the circle of radius s round the root, crosses the disk's
+// upper edge (the side toward the root), where the segment leaves the disk's side (X = ax + r), or where
+// the disk's top leaves the root's depth (a disk above the root). Out of the disk's centre line the
+// meeting only shrinks as X grows (the segment shortens, the chord of the disk narrows), so: met at
+// max(ax, 0) -> the first of those edges past it; else the outermost crossing inward of the centre line
+// (inward of it the segment is longer and reaches the disk's top). -1e30: met nowhere. Past s: the
+// column cannot get out of the disk.
+float Reference::disk_reach(float ax, float yc, float r, float s) {
+	if (ax + r <= 0.0f || yc + r <= 0.0f || yc - r >= s) {
+		return -1e30f;
+	}
+	float xi[2];
+	int ni = 0;
+	const float D2 = ax * ax + yc * yc, D = std::sqrt(D2);
+	if (D > 1e-9f && D <= s + r && D >= std::fabs(s - r)) {
+		const float a = (s * s - r * r + D2) / (2.0f * D), h = std::sqrt(std::max(0.0f, s * s - a * a));
+		const float px = a * ax / D, py = a * yc / D, qx = -yc / D, qy = ax / D;
+		for (int k = -1; k <= 1; k += 2) {
+			const float x = px + float(k) * h * qx, y = py + float(k) * h * qy;
+			if (x >= 0.0f && y >= 0.0f && y <= yc) {
+				xi[ni++] = x;
+			}
+		}
+	}
+	// (a disk centred past the column's reach is met there, at X = s, or inward of it)
+	const float x0 = std::min(std::max(ax, 0.0f), s);
+	const float dx = x0 - ax;
+	bool met = false;
+	if (dx * dx < r * r) {
+		const float h = std::sqrt(r * r - dx * dx);
+		met = yc + h >= 0.0f && yc - h <= std::sqrt(std::max(0.0f, s * s - x0 * x0));
+	}
+	if (met) {
+		float x = ax + r;
+		if (yc < 0.0f) {
+			x = std::min(x, ax + std::sqrt(std::max(0.0f, r * r - yc * yc)));
+		}
+		for (int k = 0; k < ni; k++) {
+			if (xi[k] >= x0) {
+				x = std::min(x, xi[k]);
+			}
+		}
+		return x;
+	}
+	float best = -1e30f;
+	for (int k = 0; k < ni; k++) {
+		if (xi[k] < x0) {
+			best = std::max(best, xi[k]);
+		}
+	}
+	return best;
 }
-
-} // namespace
 
 float Reference::least_reach(const RefShape &sh, const Vec3 &o, const Vec3 &u, const Vec3 &v, float s, float a, float b) {
 	const Vec3 w = normalized(cross(v, u), any_perpendicular(u));
@@ -165,33 +227,9 @@ float Reference::least_reach(const RefShape &sh, const Vec3 &o, const Vec3 &u, c
 		const float r0 = sh.ra + (sh.rb - sh.ra) * t;
 		const float R = r0 + a + b / std::max(r0, 0.02f) + dent;
 		const float d = dot(c, w);
-		if (std::fabs(d) >= R) {
-			continue;
+		if (std::fabs(d) < R) {
+			best = std::max(best, disk_reach(dot(c, v), dot(c, u), std::sqrt(R * R - d * d), s));
 		}
-		const float r = std::sqrt(R * R - d * d);
-		const float ax = dot(c, v), yc = dot(c, u);
-		if (ax + r <= 0.0f || yc - r >= s || yc + r <= 0.0f) {
-			continue; // behind the root, out of reach below, above the root
-		}
-		// the outer side: clear from X on outward; X past the disk (ax + r) always is. From the disk's
-		// centre line outward the clearance only grows (the segment shortens, the disk falls behind), so
-		// a bisection finds the edge; inward of it only where the row passes over the disk's top
-		const float x0 = std::max(ax, 0.0f);
-		float lo, hi = ax + r;
-		if (segment_clear(x0, s, ax, yc, r)) {
-			lo = 0.0f;
-			hi = x0;
-			if (segment_clear(0.0f, s, ax, yc, r)) {
-				continue;
-			}
-		} else {
-			lo = x0;
-		}
-		for (int it = 0; it < 14; it++) {
-			const float m = 0.5f * (lo + hi);
-			(segment_clear(m, s, ax, yc, r) ? hi : lo) = m;
-		}
-		best = std::max(best, hi);
 	}
 	return best;
 }
@@ -286,7 +324,7 @@ bool Reference::walk_out(const Vec3 &o, float len, Vec3 &e, int i, const RefShap
 			return true;
 		}
 		const RefShape &sh = shapes[w];
-		const Vec3 n = p - lerp(sh.a, sh.b, closest_t_on_segment(sh.a, sh.b, p));
+		const Vec3 n = p - lerp(sh.a, sh.b, round_cone_t(sh, p));
 		const Vec3 t = n - e * dot(n, e);
 		if (length_sq(t) < 1e-14f) {
 			return false;
