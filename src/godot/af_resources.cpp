@@ -55,6 +55,7 @@ void AFProfile::_bind_methods() {
 	AF_BIND_FLOAT(AFProfile, link_max_compress, "0,1,0.001")
 	AF_BIND_FLOAT(AFProfile, diagonal_compliance, "0,0.01,0.000001,or_greater")
 	AF_BIND_FLOAT(AFProfile, twist_to_surface, "0,1,0.01")
+	AF_BIND_FLOAT(AFProfile, gravity_falloff, "0,1,0.01")
 	ADD_GROUP("Inertia", "");
 	AF_BIND_FLOAT(AFProfile, follow_move, "0,1,0.01")
 	AF_BIND_FLOAT(AFProfile, follow_rotate, "0,1,0.01")
@@ -68,7 +69,7 @@ void AFProfile::_bind_methods() {
 static const char *kProfileFloats[] = {
 	"stiffness", "drag", "gravity_scale", "radius", "angle_limit_degrees", "tether", "backstop", "wind_scale",
 	"weight", "mass", "friction", "stretch_compliance", "max_stretch", "link_compliance", "link_max_stretch",
-	"link_max_compress", "diagonal_compliance", "follow_move", "follow_rotate", "max_move_speed",
+	"link_max_compress", "diagonal_compliance", "gravity_falloff", "follow_move", "follow_rotate", "max_move_speed",
 	"max_rotate_speed_degrees", "max_particle_speed", "twist_to_surface"
 };
 static const char *kProfileCurves[] = {

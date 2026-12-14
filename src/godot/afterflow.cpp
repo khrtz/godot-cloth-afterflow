@@ -51,6 +51,7 @@ void lerp_dynamics(af::GroupSettings &r, const af::GroupSettings &a, const af::G
 	r.link_max_stretch = lerpf(a.link_max_stretch, b.link_max_stretch, t);
 	r.link_max_compress = lerpf(a.link_max_compress, b.link_max_compress, t);
 	r.diagonal_compliance = lerpf(a.diagonal_compliance, b.diagonal_compliance, t);
+	r.gravity_falloff = lerpf(a.gravity_falloff, b.gravity_falloff, t);
 	r.follow_move = lerpf(a.follow_move, b.follow_move, t);
 	r.follow_rotate = lerpf(a.follow_rotate, b.follow_rotate, t);
 	r.max_move_speed = lerpf(a.max_move_speed, b.max_move_speed, t);
@@ -104,6 +105,7 @@ void Afterflow::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_group_influence", "group", "influence"), &Afterflow::set_group_influence);
 	ClassDB::bind_method(D_METHOD("find_group", "name"), &Afterflow::find_group);
 	ClassDB::bind_method(D_METHOD("get_chain_points"), &Afterflow::get_chain_points);
+	ClassDB::bind_method(D_METHOD("get_chain_sim_points"), &Afterflow::get_chain_sim_points);
 	ClassDB::bind_method(D_METHOD("get_chain_anim_points"), &Afterflow::get_chain_anim_points);
 	ClassDB::bind_method(D_METHOD("get_chain_bone_names"), &Afterflow::get_chain_bone_names);
 	ClassDB::bind_method(D_METHOD("get_chain_group_names"), &Afterflow::get_chain_group_names);
@@ -372,6 +374,7 @@ void Afterflow::_sample_profile(const GroupMap &p_map, const Ref<AFProfile> &p_p
 	r_settings.link_max_stretch = pr->link_max_stretch;
 	r_settings.link_max_compress = pr->link_max_compress;
 	r_settings.diagonal_compliance = pr->diagonal_compliance;
+	r_settings.gravity_falloff = pr->gravity_falloff;
 	r_settings.follow_move = pr->follow_move;
 	r_settings.follow_rotate = pr->follow_rotate;
 	r_settings.max_move_speed = pr->max_move_speed * scale_;
@@ -738,6 +741,19 @@ Array Afterflow::get_chain_points() const {
 		const int fp = sys_.chain_first_particle(cm.core_chain);
 		for (int j = 0; j < sys_.chain_particle_count(cm.core_chain); j++) {
 			pts.push_back(to_gd(sys_.output_position(fp + j)));
+		}
+		out.push_back(pts);
+	}
+	return out;
+}
+
+Array Afterflow::get_chain_sim_points() const {
+	Array out;
+	for (const ChainMap &cm : chains_) {
+		PackedVector3Array pts;
+		const int fp = sys_.chain_first_particle(cm.core_chain);
+		for (int j = 0; j < sys_.chain_particle_count(cm.core_chain); j++) {
+			pts.push_back(to_gd(sys_.position(fp + j)));
 		}
 		out.push_back(pts);
 	}

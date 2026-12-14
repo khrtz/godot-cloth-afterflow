@@ -72,6 +72,7 @@ public:
 	AF_FLOAT(link_max_stretch, 0.10f)
 	AF_FLOAT(link_max_compress, 0.6f)
 	AF_FLOAT(diagonal_compliance, 1e-4f)
+	AF_FLOAT(gravity_falloff, 0.0f)
 	AF_FLOAT(follow_move, 0.6f)
 	AF_FLOAT(follow_rotate, 0.6f)
 	AF_FLOAT(max_move_speed, 4.0f) // m/s

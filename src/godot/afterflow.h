@@ -74,6 +74,7 @@ public:
 	void transition_to(const Ref<AFPreset> &p_preset, float p_seconds);
 	void set_group_influence(const String &p_group, float p_influence);
 	Ref<AFGroup> find_group(const String &p_name) const;
+	Array get_chain_sim_points() const; // world, solver state at the last internal step (before the output pass)
 	Array get_chain_points() const; // world, shown pose: PackedVector3Array per chain (joints + tip)
 	Array get_chain_anim_points() const; // world, animated pose
 	Array get_chain_bone_names() const; // PackedStringArray per chain

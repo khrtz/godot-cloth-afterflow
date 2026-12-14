@@ -525,3 +525,35 @@ TEST_CASE("frame drop: a long frame is capped at max_substeps") {
 	}
 }
 
+
+TEST_CASE("shape: a slanted chain kicked off its pose settles back (no flutter)") {
+	// a shape target turned with the parent's present direction acts on the child alone (a follower
+	// force) and pumps energy into a chain: this one fluttered and never settled
+	Rig rig;
+	rig.build(GroupKind::Chains, 1, 6, 0.077f, 0.0f);
+	for (int j = 0; j <= 6; j++) {
+		rig.rest_offsets[j] = normalized(Vec3(0.06f, -0.93f, -0.35f)) * (0.077f * j);
+	}
+	for (int i = 1; i < rig.sys.particle_count(); i++) {
+		const float t = float(i - 1) / 5.0f;
+		ParticleParams &pp = rig.sys.params(i);
+		pp.stiffness = 5.0f * (1.0f - 0.55f * t);
+		pp.drag = 2.5f;
+		pp.gravity_scale = 0.0f;
+		pp.angle_limit = 80.0f * kPi / 180.0f;
+	}
+	rig.set_input(at(Vec3(0, 1.5f, 0)));
+	rig.sys.advance(1.0f / 60.0f);
+	for (int j = 0; j <= 6; j++) {
+		rig.rest_offsets[j] = normalized(Vec3(0.0f, -0.95f, -0.25f)) * (0.077f * j);
+	}
+	float late = 0.0f;
+	for (int f = 0; f < 150; f++) {
+		rig.set_input(at(Vec3(0, 1.5f, 0)));
+		rig.sys.advance(1.0f / 60.0f);
+		if (f >= 120) {
+			late = std::max(late, length(rig.tip() - (Vec3(0, 1.5f, 0) + rig.rest_offsets[6])));
+		}
+	}
+	CHECK(late < 0.01f);
+}

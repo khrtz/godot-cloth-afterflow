@@ -570,6 +570,11 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     sc = bpy.context.scene
 
+    for o in bpy.data.objects:   # as build_character.py sets them now (older blends had even offset)
+        for m in getattr(o, "modifiers", []):
+            if m.type == "SOLIDIFY":
+                m.use_even_offset = False
+                m.use_quality_normals = True
     heavy = [m for o in bpy.data.objects for m in getattr(o, "modifiers", []) if m.type in ("NODES", "SUBSURF", "SOLIDIFY")]
     for m in heavy:
         m.show_viewport = False

@@ -66,6 +66,12 @@ struct GroupSettings {
 	bool link_diagonal = true; // shear links (row j to row j+1 of the neighbour)
 	float diagonal_compliance = 1e-4f;
 	// inertia (fraction of the root motion that the particles simply follow)
+	// trust in the animated drape where it hangs: a segment the animation draws hanging (pointing
+	// down) loses this share of the gravity across it, as the drawing already hangs; a segment the
+	// pose lifts sideways (a cape on a back bent forward, hair of a lowered head) keeps the gravity and
+	// its shape spring softens by this share, so it falls instead of standing out like a board. Both
+	// go with the square of the segment's downward slope. 0 = plain gravity and springs
+	float gravity_falloff = 0.0f;
 	float follow_move = 0.6f; // 0 = world space, 1 = moves rigidly with the root
 	float follow_rotate = 0.6f;
 	float max_move_speed = 4.0f; // m/s of root motion the particles feel at most; the rest is followed
@@ -193,6 +199,9 @@ private:
 		int first_link = 0;
 		int link_count = 0;
 		Xform backstop_prev, backstop_cur, backstop_step;
+		// axis the cloth hangs around, this step: for a ring the centre of its roots and the mean
+		// direction of the first segments; otherwise the backstop bone's origin and +Y
+		Vec3 axis_o, axis_u;
 	};
 	struct Chain {
 		int group = 0;
@@ -204,6 +213,7 @@ private:
 	struct Collider {
 		ColliderDesc desc;
 		Xform prev, cur, step0, step1, last; // last = pose at the end of the last solved step
+		Xform prev_l, cur_l; // prev / cur in the root frame, once per frame
 		// world-space geometry of step0 / step1, made once per step by prepare_collider()
 		Vec3 a0, b0, a1, b1; // capsule / sphere axis ends
 		float rb = 0.0f; // radius at b
@@ -229,8 +239,12 @@ private:
 	void solve_self_collisions();
 	void compute_output(float extra_time, float last_h);
 	void collide_point(int p, const Collider &col, bool record);
-	void collide_edge(int a, int b, const Collider &col);
+	void collide_edge(int a, int b, const Collider &col, const Vec3 *outward = nullptr);
 	float collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &col, float r, Vec3 &out_push) const;
+	float max_overlap(const Vec3 &p, float r, uint32_t mask) const;
+	bool sphere_exit(const Vec3 &head, float len, const Vec3 &p, const Collider &col, float r, Vec3 &out) const;
+	bool keep_out_on_sphere(const Vec3 &head, float len, Vec3 &p, float r, uint32_t mask) const;
+	void finish_chains();
 	void prepare_collider(Collider &col) const;
 	float margin_ = 0.0f; // largest particle radius (collider bounds are grown by it)
 
@@ -243,11 +257,14 @@ private:
 	// particles (SoA)
 	std::vector<Vec3> x_, v_, x_prev_, out_x_;
 	std::vector<Vec3> anim_prev_, anim_cur_, anim_step_;
+	std::vector<float> shape_scale_; // per particle, this step: softening of the shape spring (gravity_falloff)
+	std::vector<Vec3> anim_prev_l_, anim_cur_l_; // the same in the root frame, once per frame
 	std::vector<float> w_; // inverse mass, 0 = kinematic
 	std::vector<ParticleParams> params_;
 	std::vector<int> particle_chain_;
 	std::vector<int> particle_index_; // index along the chain
 	std::vector<float> contact_push_; // normal correction this step (for friction)
+	std::vector<uint8_t> point_contact_; // the particle itself was pushed out of a shape this step
 	std::vector<Vec3> contact_normal_;
 	std::vector<Vec3> felt_velocity_; // velocity of the felt root motion this step
 	// per-frame caches
@@ -258,6 +275,8 @@ private:
 	std::vector<float> shape_k_; // (2 pi f)^2
 	bool edge_pushed_ = false;
 	std::vector<Vec3> chain_lo_, chain_hi_; // chain bounds (with particle radii) for collision culling
+	std::vector<Vec3> link_lo_, link_hi_; // link bounds (both chains) for collision culling
+	std::vector<uint8_t> chain_edge_pushed_; // an edge collision moved a particle of the chain this pass
 	void collide_group(int g, bool points_only, bool record);
 
 	// bones (one per chain segment)

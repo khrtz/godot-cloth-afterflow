@@ -84,7 +84,10 @@ func _make_figure(k: int, measured: bool) -> void:
 	fig.skeleton.add_child(sw0)
 	var feeder = null
 	var last: Node = null
-	var ends := {"skirt": 0.0766, "hair": 0.0784, "cape": 0.1249}
+	var ends := {}
+	var chains_cfg: Dictionary = Setups.load_json(Figure.RIG_PATH)["chains"]
+	for g in chains_cfg:
+		ends[g] = float(chains_cfg[g]["end_length"])
 	match rig_name:
 		"afterflow":
 			last = Setups.build_afterflow(fig, opts)

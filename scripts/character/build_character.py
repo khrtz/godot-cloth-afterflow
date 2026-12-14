@@ -919,7 +919,10 @@ def add_mods(ob, arm, solid=None, subsurf=1, mat_offset=0, rim_offset=0):
         s.thickness = solid
         s.offset = 1.0
         s.use_rim = True
-        s.use_even_offset = True
+        # no even offset: on a sharply folded sheet (a cape blown back on itself) it throws vertices
+        # out by metres; high quality normals keep the thickness even enough
+        s.use_even_offset = False
+        s.use_quality_normals = True
         s.material_offset = mat_offset
         s.material_offset_rim = rim_offset
     if subsurf:
@@ -941,7 +944,9 @@ def build_skirt(arm, bs, coll, info):
     knee_z = float(0.5 * (B["calf_l"].head_local.z + B["calf_r"].head_local.z))
     bod = bs.P[bs.src == bs.bodice_name]
     bodice_bottom = float(np.percentile(bod[:, 2], 3)) if len(bod) else float(pelvis.head_local.z + 0.1)
-    z_top = bodice_bottom + 0.012           # belt top overlaps the bodice hem a little
+    # a high-waisted skirt: the belt sits at the natural waist (above the hip joints), so a lifted thigh
+    # in a sprint or a crouch meets the skirt below its waistband, not inside it
+    z_top = max(bodice_bottom + 0.012, float(B["spine_01"].head_local.z) + 0.045)
     belt_h = 0.048
     z0 = z_top - belt_h                      # chains start at the belt bottom
     z_hem = knee_z + 0.035
@@ -1190,17 +1195,22 @@ def build_cape(arm, bs, coll, info):
         zcol = rp[:, 2]
         jr = np.argmin(np.abs(zcol - z_root)) if zcol.min() <= z_root else NV
         root_arc.append(jr)
+    # chain parameter from the arc length below the root, in segments of the nearest chain: a short
+    # column (the front edges over the shoulders) must not reach the hem bones of the long ones
+    seg_len = [float(np.linalg.norm(np.diff(np.asarray(c), axis=0), axis=1).mean()) for c in cols]
     for j in range(NV):
         for i in range(NUc):
             psi = psis[i]
             jr = root_arc[i]
-            if jr >= NV - 1:
-                s = -1.0 + (j / max(NV - 1, 1)) * 0.6
-            else:
-                s = (j - jr) / max(NV - 1 - jr, 1) * CAPE_SEGMENTS
             f = (math.radians(60) - psi) / math.radians(120) * (CAPE_COLUMNS - 1)
             f = min(max(f, 0.0), CAPE_COLUMNS - 1 - 1e-6)
             c0 = int(math.floor(f))
+            if jr >= NV - 1:
+                s = -1.0 + (j / max(NV - 1, 1)) * 0.6
+            else:
+                L = colinfo[i][1]
+                sl = (1 - (f - c0)) * seg_len[c0] + (f - c0) * seg_len[min(c0 + 1, CAPE_COLUMNS - 1)]
+                s = min((j - jr) / (NV - 1) * L / sl, float(CAPE_SEGMENTS))
             W.append(chain_weight("spine_03", names, (c0, min(c0 + 1, CAPE_COLUMNS - 1), f - c0), s, CAPE_SEGMENTS))
     assign_weights(cape, W)
     outer = fabric_material("Cape_Wool", (0.16, 0.012, 0.018), sheen=0.45, rough=0.86, weave_scale=1100,

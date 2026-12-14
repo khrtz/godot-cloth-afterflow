@@ -240,7 +240,7 @@ int main(int argc, char **argv) {
 #ifdef AF_PROFILE
 	std::printf("profile (us per frame): inertia+predict %.1f constraints %.1f collisions %.1f velocities %.1f substeps %.1f output %.1f\n",
 			g_prof[0] / (8 * frames), g_prof[1] / (8 * frames), g_prof[2] / (8 * frames), g_prof[3] / (8 * frames), g_prof[4] / (8 * frames),
-			g_prof[5] / (8 * frames));
+			g_prof[5] / (8 * frames), g_prof[6] / (8 * frames));
 	std::printf("counts per frame: point calls %.0f past bounds %.0f | edge calls %.0f past bounds %.0f full %.0f\n", g_count[0] / (8.0 * frames), g_count[1] / (8.0 * frames), g_count[2] / (8.0 * frames), g_count[3] / (8.0 * frames), g_count[4] / (8.0 * frames));
 #endif
 

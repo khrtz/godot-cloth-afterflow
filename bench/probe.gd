@@ -7,7 +7,9 @@ extends RefCounted
 ##   corner  largest distance between neighbouring chains at the same row / the rest distance
 ##   shape   mean angle between the shown and the animated segment directions (degrees)
 ##   fwd     mean forward offset of the tips from their animated position, figure frame (m)
-##   jump    largest distance of a joint from its animated position (m; used on teleport frames)
+##   jump    largest distance of a joint from its animated position (m)
+##   jump_rel  largest change of a joint since the last frame, figure frame, beyond the change of its
+##           animated position (m): a pop. Read on the first frame after a teleport or a camera cut.
 ## Positions of every joint in the figure frame are kept per frame for frame-rate comparisons.
 
 const Setups := preload("res://bench/setups.gd")
@@ -20,6 +22,7 @@ var frames: Array = []          # per frame: {t, label, groups: {g: {...}}, pos:
 var keep_positions := true
 var time := 0.0
 var label := ""
+var _last := {}                 # group -> [shown, anim] joint positions of the last frame, figure frame
 
 
 func setup(p_fig, p_end_length: Dictionary) -> void:
@@ -85,6 +88,19 @@ func sample(dt: float) -> void:
 		var shape_n := 0
 		var fwd := 0.0
 		var jump := 0.0
+		var jump_rel := 0.0
+		var cur_s := PackedVector3Array()
+		var cur_a := PackedVector3Array()
+		for c in shown.size():
+			for j in shown[c].size():
+				cur_s.append(inv * shown[c][j])
+				cur_a.append(inv * anim[c][j])
+		if _last.has(g) and _last[g][0].size() == cur_s.size():
+			for k in cur_s.size():
+				var ds: Vector3 = cur_s[k] - _last[g][0][k]
+				var da: Vector3 = cur_a[k] - _last[g][1][k]
+				jump_rel = maxf(jump_rel, (ds - da).length())
+		_last[g] = [cur_s, cur_a]
 		for c in shown.size():
 			var s: PackedVector3Array = shown[c]
 			var a: PackedVector3Array = anim[c]
@@ -128,7 +144,7 @@ func sample(dt: float) -> void:
 						for u in [0.25, 0.5, 0.75]:
 							edge = maxf(edge, fig.depth_in(w, sa[j].lerp(sb[j], u)))
 		rec["groups"][g] = {"pen": pen, "pen_n": pen_n, "pen_at": pen_at, "edge": maxf(edge, 0.0), "corner": corner,
-			"shape": shape_sum / maxf(1.0, shape_n), "fwd": fwd, "jump": jump}
+			"shape": shape_sum / maxf(1.0, shape_n), "fwd": fwd, "jump": jump, "jump_rel": jump_rel}
 	if keep_positions:
 		rec["pos"] = pos
 	frames.append(rec)

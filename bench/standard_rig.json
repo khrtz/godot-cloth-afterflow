@@ -2,7 +2,7 @@
   "_doc": "SpringBoneSimulator3D setup of the measuring figure in godot-springbone-rigkit's JSON form. The skirt uses the values the rigkit ships with (its demo/skirt_rig.json); hair and cape values were set for this figure. Colliders are added from the measured body volumes by bench/setups.gd.",
   "chains": [
     { "name": "skirt", "root": "^skirt_c\\d+_1$", "member": "^skirt_c\\d+_\\d+$",
-      "stiffness": [2.0, 0.9], "drag": 0.6, "gravity": 0.4, "radius": 0.015, "end_length": 0.0766,
+      "stiffness": [2.0, 0.9], "drag": 0.6, "gravity": 0.4, "radius": 0.015, "end_length": 0.0925,
       "center": "node", "axis": "all", "inertia": 0.05, "inertia_max": 0.6 },
     { "name": "hair", "root": "^hair_c\\d+_1$", "member": "^hair_c\\d+_\\d+$",
       "stiffness": [1.6, 0.8], "drag": 0.5, "gravity": 0.4, "radius": 0.02, "end_length": 0.0784,
