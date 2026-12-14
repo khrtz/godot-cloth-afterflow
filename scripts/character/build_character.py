@@ -1,4 +1,4 @@
-"""Build the README demo character for godot-secondary-motion (Blender, background only).
+"""Build the README demo character for Afterflow (Blender, background only).
 
 What it makes
 -------------
@@ -1439,10 +1439,10 @@ def make_strands(cards, coll, arm, n_children, seed, hair_cut):
 
 
 def hair_deform_group():
-    ng = bpy.data.node_groups.get("SM_FollowDriver")
+    ng = bpy.data.node_groups.get("AF_FollowDriver")
     if ng:
         return ng
-    ng = bpy.data.node_groups.new("SM_FollowDriver", "GeometryNodeTree")
+    ng = bpy.data.node_groups.new("AF_FollowDriver", "GeometryNodeTree")
     ng.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     ng.interface.new_socket(name="Driver", in_out="INPUT", socket_type="NodeSocketObject")
     ng.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")

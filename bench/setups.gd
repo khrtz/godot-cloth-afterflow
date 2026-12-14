@@ -1,11 +1,11 @@
 extends RefCounted
 ## The two rigs that are measured on the same figure and course:
-##   "secondary": this addon (SecondaryMotion), values in bench/secondary_rig.json
+##   "afterflow": this addon (Afterflow), values in bench/afterflow_rig.json
 ##   "standard":  Godot's SpringBoneSimulator3D, assembled the way godot-springbone-rigkit does it
 ##                (bench/rigkit/, values in bench/standard_rig.json)
 ## Both use colliders made from the same measured body volumes (bench/character_rig.json "volumes").
 
-const SECONDARY_JSON := "res://bench/secondary_rig.json"
+const AFTERFLOW_JSON := "res://bench/afterflow_rig.json"
 const STANDARD_JSON := "res://bench/standard_rig.json"
 const SpringRigScript := preload("res://bench/rigkit/spring_rig.gd")
 const SpringRigConfigScript := preload("res://bench/rigkit/spring_rig_config.gd")
@@ -41,13 +41,13 @@ static func capsule_offset(v: Dictionary) -> Array:
 # ---------------------------------------------------------------------------------------------
 # this addon
 
-static func build_secondary(fig, opts := {}) -> Node:
-	var cfg := load_json(SECONDARY_JSON)
-	var sm = ClassDB.instantiate("SecondaryMotion")
-	sm.name = "SecondaryMotion"
+static func build_afterflow(fig, opts := {}) -> Node:
+	var cfg := load_json(AFTERFLOW_JSON)
+	var sm = ClassDB.instantiate("Afterflow")
+	sm.name = "Afterflow"
 	var groups: Array = []
 	for gd in cfg["groups"]:
-		var g = ClassDB.instantiate("SMGroup")
+		var g = ClassDB.instantiate("AFGroup")
 		g.from_dict(gd)
 		if opts.has("no_links") and g.group_name in ["skirt", "cape"]:
 			g.kind = 1   # KIND_CHAINS: no links between chains
@@ -61,7 +61,7 @@ static func build_secondary(fig, opts := {}) -> Node:
 	for v in fig.volumes:
 		if not LAYER.has(v["name"]):
 			continue
-		var c = ClassDB.instantiate("SMCollider")
+		var c = ClassDB.instantiate("AFCollider")
 		c.collider_name = v["name"]
 		c.bone = fig.skeleton.get_bone_name(v["bone"])
 		c.layer = LAYER[v["name"]]

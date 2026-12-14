@@ -1,4 +1,4 @@
-// SMWind: a wind source. Blows along its -Z axis (the way a Node3D looks). Every SecondaryMotion in
+// AFWind: a wind source. Blows along its -Z axis (the way a Node3D looks). Every Afterflow in
 // range adds it; radius 0 = everywhere.
 #pragma once
 
@@ -6,15 +6,15 @@
 
 namespace godot {
 
-class SMWind : public Node3D {
-	GDCLASS(SMWind, Node3D)
+class AFWind : public Node3D {
+	GDCLASS(AFWind, Node3D)
 
 protected:
 	static void _bind_methods();
 	void _notification(int p_what);
 
 public:
-	static constexpr const char *kGroup = "secondary_motion_wind";
+	static constexpr const char *kGroup = "afterflow_wind";
 
 	float strength = 3.0f; // m/s^2 on particles with wind_scale 1
 	float turbulence = 0.4f;

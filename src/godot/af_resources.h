@@ -1,5 +1,5 @@
-// Resources of the Godot layer: SMProfile (tunable values with root-to-tip curves), SMGroup (which
-// bones form the chains and how they are linked), SMCollider (a shape on a bone) and SMPreset (one
+// Resources of the Godot layer: AFProfile (tunable values with root-to-tip curves), AFGroup (which
+// bones form the chains and how they are linked), AFCollider (a shape on a bone) and AFPreset (one
 // profile per group, for switching states such as idle / combat / swimming).
 #pragma once
 
@@ -13,9 +13,9 @@
 
 namespace godot {
 
-// A float property with a setter that bumps the resource's version (read by SecondaryMotion every
+// A float property with a setter that bumps the resource's version (read by Afterflow every
 // frame, so a value changed at run time is applied without a reset).
-#define SM_FLOAT(name, def)                                     \
+#define AF_FLOAT(name, def)                                     \
 	float name = def;                                           \
 	void set_##name(float p_value) {                            \
 		name = p_value;                                         \
@@ -24,7 +24,7 @@ namespace godot {
 	}                                                           \
 	float get_##name() const { return name; }
 
-#define SM_CURVE(name)                                          \
+#define AF_CURVE(name)                                          \
 	Ref<Curve> name;                                            \
 	void set_##name(const Ref<Curve> &p_curve) {                \
 		name = p_curve;                                         \
@@ -33,8 +33,8 @@ namespace godot {
 	}                                                           \
 	Ref<Curve> get_##name() const { return name; }
 
-class SMProfile : public Resource {
-	GDCLASS(SMProfile, Resource)
+class AFProfile : public Resource {
+	GDCLASS(AFProfile, Resource)
 
 protected:
 	static void _bind_methods();
@@ -43,41 +43,41 @@ public:
 	uint64_t version = 1;
 
 	// per particle: base value times the curve sampled at t = (joint index) / (bones) from root to tip
-	SM_FLOAT(stiffness, 2.0f) // Hz of the spring back to the animated shape
-	SM_CURVE(stiffness_curve)
-	SM_FLOAT(drag, 1.5f) // 1/s
-	SM_CURVE(drag_curve)
-	SM_FLOAT(gravity_scale, 1.0f)
-	SM_CURVE(gravity_curve)
-	SM_FLOAT(radius, 0.02f) // m
-	SM_CURVE(radius_curve)
-	SM_FLOAT(angle_limit_degrees, 0.0f) // 0 = off
-	SM_CURVE(angle_limit_curve)
-	SM_FLOAT(tether, 0.0f) // m, 0 = off
-	SM_CURVE(tether_curve)
-	SM_FLOAT(backstop, -1.0f) // m, < 0 = off
-	SM_CURVE(backstop_curve)
-	SM_FLOAT(wind_scale, 1.0f)
-	SM_CURVE(wind_curve)
-	SM_FLOAT(weight, 1.0f) // physics weight per bone
-	SM_CURVE(weight_curve)
-	SM_FLOAT(mass, 1.0f)
-	SM_CURVE(mass_curve)
-	SM_FLOAT(friction, 0.3f)
+	AF_FLOAT(stiffness, 2.0f) // Hz of the spring back to the animated shape
+	AF_CURVE(stiffness_curve)
+	AF_FLOAT(drag, 1.5f) // 1/s
+	AF_CURVE(drag_curve)
+	AF_FLOAT(gravity_scale, 1.0f)
+	AF_CURVE(gravity_curve)
+	AF_FLOAT(radius, 0.02f) // m
+	AF_CURVE(radius_curve)
+	AF_FLOAT(angle_limit_degrees, 0.0f) // 0 = off
+	AF_CURVE(angle_limit_curve)
+	AF_FLOAT(tether, 0.0f) // m, 0 = off
+	AF_CURVE(tether_curve)
+	AF_FLOAT(backstop, -1.0f) // m, < 0 = off
+	AF_CURVE(backstop_curve)
+	AF_FLOAT(wind_scale, 1.0f)
+	AF_CURVE(wind_curve)
+	AF_FLOAT(weight, 1.0f) // physics weight per bone
+	AF_CURVE(weight_curve)
+	AF_FLOAT(mass, 1.0f)
+	AF_CURVE(mass_curve)
+	AF_FLOAT(friction, 0.3f)
 
 	// per group
-	SM_FLOAT(stretch_compliance, 0.0f)
-	SM_FLOAT(max_stretch, 0.05f)
-	SM_FLOAT(link_compliance, 1e-5f)
-	SM_FLOAT(link_max_stretch, 0.10f)
-	SM_FLOAT(link_max_compress, 0.6f)
-	SM_FLOAT(diagonal_compliance, 1e-4f)
-	SM_FLOAT(follow_move, 0.6f)
-	SM_FLOAT(follow_rotate, 0.6f)
-	SM_FLOAT(max_move_speed, 4.0f) // m/s
-	SM_FLOAT(max_rotate_speed_degrees, 360.0f) // deg/s
-	SM_FLOAT(max_particle_speed, 8.0f) // m/s
-	SM_FLOAT(twist_to_surface, 1.0f)
+	AF_FLOAT(stretch_compliance, 0.0f)
+	AF_FLOAT(max_stretch, 0.05f)
+	AF_FLOAT(link_compliance, 1e-5f)
+	AF_FLOAT(link_max_stretch, 0.10f)
+	AF_FLOAT(link_max_compress, 0.6f)
+	AF_FLOAT(diagonal_compliance, 1e-4f)
+	AF_FLOAT(follow_move, 0.6f)
+	AF_FLOAT(follow_rotate, 0.6f)
+	AF_FLOAT(max_move_speed, 4.0f) // m/s
+	AF_FLOAT(max_rotate_speed_degrees, 360.0f) // deg/s
+	AF_FLOAT(max_particle_speed, 8.0f) // m/s
+	AF_FLOAT(twist_to_surface, 1.0f)
 
 	// Base value times curve at t (curve missing = 1).
 	static float sample(const Ref<Curve> &p_curve, float p_base, float p_t);
@@ -85,8 +85,8 @@ public:
 	void from_dict(const Dictionary &p_dict);
 };
 
-class SMGroup : public Resource {
-	GDCLASS(SMGroup, Resource)
+class AFGroup : public Resource {
+	GDCLASS(AFGroup, Resource)
 
 public:
 	enum Kind {
@@ -117,7 +117,7 @@ public:
 	uint32_t mutual_layer = 0;
 	float influence = 1.0f;
 	bool enabled = true;
-	Ref<SMProfile> profile;
+	Ref<AFProfile> profile;
 
 	void bump() {
 		structure_version++;
@@ -153,15 +153,15 @@ public:
 	float get_influence() const { return influence; }
 	void set_enabled(bool p_v) { enabled = p_v; bump(); }
 	bool get_enabled() const { return enabled; }
-	void set_profile(const Ref<SMProfile> &p_v) { profile = p_v; bump(); }
-	Ref<SMProfile> get_profile() const { return profile; }
+	void set_profile(const Ref<AFProfile> &p_v) { profile = p_v; bump(); }
+	Ref<AFProfile> get_profile() const { return profile; }
 
 	Dictionary to_dict() const;
 	void from_dict(const Dictionary &p_dict);
 };
 
-class SMCollider : public Resource {
-	GDCLASS(SMCollider, Resource)
+class AFCollider : public Resource {
+	GDCLASS(AFCollider, Resource)
 
 public:
 	enum Shape {
@@ -211,21 +211,21 @@ public:
 	void from_dict(const Dictionary &p_dict);
 };
 
-class SMPreset : public Resource {
-	GDCLASS(SMPreset, Resource)
+class AFPreset : public Resource {
+	GDCLASS(AFPreset, Resource)
 
 protected:
 	static void _bind_methods();
 
 public:
-	Dictionary profiles; // group name -> SMProfile
+	Dictionary profiles; // group name -> AFProfile
 	void set_profiles(const Dictionary &p_v) { profiles = p_v; emit_changed(); }
 	Dictionary get_profiles() const { return profiles; }
-	void set_profile(const String &p_group, const Ref<SMProfile> &p_profile) { profiles[p_group] = p_profile; emit_changed(); }
-	Ref<SMProfile> get_profile(const String &p_group) const;
+	void set_profile(const String &p_group, const Ref<AFProfile> &p_profile) { profiles[p_group] = p_profile; emit_changed(); }
+	Ref<AFProfile> get_profile(const String &p_group) const;
 };
 
 } // namespace godot
 
-VARIANT_ENUM_CAST(SMGroup::Kind);
-VARIANT_ENUM_CAST(SMCollider::Shape);
+VARIANT_ENUM_CAST(AFGroup::Kind);
+VARIANT_ENUM_CAST(AFCollider::Shape);

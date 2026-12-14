@@ -1,6 +1,6 @@
-#include "secondary_motion.h"
+#include "afterflow.h"
 
-#include "sm_wind.h"
+#include "af_wind.h"
 
 #include <godot_cpp/classes/reg_ex.hpp>
 #include <godot_cpp/classes/reg_ex_match.hpp>
@@ -16,11 +16,11 @@ namespace godot {
 
 namespace {
 
-inline sm::Vec3 to_sm(const Vector3 &v) { return { float(v.x), float(v.y), float(v.z) }; }
-inline Vector3 to_gd(const sm::Vec3 &v) { return Vector3(v.x, v.y, v.z); }
-inline sm::Quat to_sm(const Quaternion &q) { return { float(q.x), float(q.y), float(q.z), float(q.w) }; }
-inline Quaternion to_gd(const sm::Quat &q) { return Quaternion(q.x, q.y, q.z, q.w); }
-inline sm::Xform to_sm(const Transform3D &t) {
+inline af::Vec3 to_sm(const Vector3 &v) { return { float(v.x), float(v.y), float(v.z) }; }
+inline Vector3 to_gd(const af::Vec3 &v) { return Vector3(v.x, v.y, v.z); }
+inline af::Quat to_sm(const Quaternion &q) { return { float(q.x), float(q.y), float(q.z), float(q.w) }; }
+inline Quaternion to_gd(const af::Quat &q) { return Quaternion(q.x, q.y, q.z, q.w); }
+inline af::Xform to_sm(const Transform3D &t) {
 	return { to_sm(t.basis.orthonormalized().get_quaternion()), to_sm(t.origin) };
 }
 inline double now_usec() {
@@ -28,8 +28,8 @@ inline double now_usec() {
 }
 inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 
-sm::ParticleParams lerp_params(const sm::ParticleParams &a, const sm::ParticleParams &b, float t) {
-	sm::ParticleParams r;
+af::ParticleParams lerp_params(const af::ParticleParams &a, const af::ParticleParams &b, float t) {
+	af::ParticleParams r;
 	r.inv_mass = lerpf(a.inv_mass, b.inv_mass, t);
 	r.radius = lerpf(a.radius, b.radius, t);
 	r.drag = lerpf(a.drag, b.drag, t);
@@ -44,7 +44,7 @@ sm::ParticleParams lerp_params(const sm::ParticleParams &a, const sm::ParticlePa
 	return r;
 }
 
-void lerp_dynamics(sm::GroupSettings &r, const sm::GroupSettings &a, const sm::GroupSettings &b, float t) {
+void lerp_dynamics(af::GroupSettings &r, const af::GroupSettings &a, const af::GroupSettings &b, float t) {
 	r.stretch_compliance = lerpf(a.stretch_compliance, b.stretch_compliance, t);
 	r.max_stretch = lerpf(a.max_stretch, b.max_stretch, t);
 	r.link_compliance = lerpf(a.link_compliance, b.link_compliance, t);
@@ -61,57 +61,57 @@ void lerp_dynamics(sm::GroupSettings &r, const sm::GroupSettings &a, const sm::G
 
 } // namespace
 
-SecondaryMotion::SecondaryMotion() {}
+Afterflow::Afterflow() {}
 
-void SecondaryMotion::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("set_groups", "groups"), &SecondaryMotion::set_groups);
-	ClassDB::bind_method(D_METHOD("get_groups"), &SecondaryMotion::get_groups);
-	ClassDB::bind_method(D_METHOD("set_colliders", "colliders"), &SecondaryMotion::set_colliders);
-	ClassDB::bind_method(D_METHOD("get_colliders"), &SecondaryMotion::get_colliders);
-	ClassDB::bind_method(D_METHOD("set_substep_hz", "hz"), &SecondaryMotion::set_substep_hz);
-	ClassDB::bind_method(D_METHOD("get_substep_hz"), &SecondaryMotion::get_substep_hz);
-	ClassDB::bind_method(D_METHOD("set_max_substeps", "count"), &SecondaryMotion::set_max_substeps);
-	ClassDB::bind_method(D_METHOD("get_max_substeps"), &SecondaryMotion::get_max_substeps);
-	ClassDB::bind_method(D_METHOD("set_iterations", "count"), &SecondaryMotion::set_iterations);
-	ClassDB::bind_method(D_METHOD("get_iterations"), &SecondaryMotion::get_iterations);
-	ClassDB::bind_method(D_METHOD("set_gravity", "gravity"), &SecondaryMotion::set_gravity);
-	ClassDB::bind_method(D_METHOD("get_gravity"), &SecondaryMotion::get_gravity);
-	ClassDB::bind_method(D_METHOD("set_teleport_distance", "metres"), &SecondaryMotion::set_teleport_distance);
-	ClassDB::bind_method(D_METHOD("get_teleport_distance"), &SecondaryMotion::get_teleport_distance);
-	ClassDB::bind_method(D_METHOD("set_teleport_angle_degrees", "degrees"), &SecondaryMotion::set_teleport_angle_degrees);
-	ClassDB::bind_method(D_METHOD("get_teleport_angle_degrees"), &SecondaryMotion::get_teleport_angle_degrees);
-	ClassDB::bind_method(D_METHOD("set_teleport_mode", "mode"), &SecondaryMotion::set_teleport_mode);
-	ClassDB::bind_method(D_METHOD("get_teleport_mode"), &SecondaryMotion::get_teleport_mode);
-	ClassDB::bind_method(D_METHOD("set_extrapolate", "enabled"), &SecondaryMotion::set_extrapolate);
-	ClassDB::bind_method(D_METHOD("get_extrapolate"), &SecondaryMotion::get_extrapolate);
-	ClassDB::bind_method(D_METHOD("set_center_bone", "bone"), &SecondaryMotion::set_center_bone);
-	ClassDB::bind_method(D_METHOD("get_center_bone"), &SecondaryMotion::get_center_bone);
-	ClassDB::bind_method(D_METHOD("set_external_force", "acceleration"), &SecondaryMotion::set_external_force);
-	ClassDB::bind_method(D_METHOD("get_external_force"), &SecondaryMotion::get_external_force);
-	ClassDB::bind_method(D_METHOD("set_wind_velocity", "acceleration"), &SecondaryMotion::set_wind_velocity);
-	ClassDB::bind_method(D_METHOD("get_wind_velocity"), &SecondaryMotion::get_wind_velocity);
-	ClassDB::bind_method(D_METHOD("set_wind_turbulence", "value"), &SecondaryMotion::set_wind_turbulence);
-	ClassDB::bind_method(D_METHOD("get_wind_turbulence"), &SecondaryMotion::get_wind_turbulence);
-	ClassDB::bind_method(D_METHOD("set_wind_frequency", "hz"), &SecondaryMotion::set_wind_frequency);
-	ClassDB::bind_method(D_METHOD("get_wind_frequency"), &SecondaryMotion::get_wind_frequency);
-	ClassDB::bind_method(D_METHOD("set_use_wind_nodes", "enabled"), &SecondaryMotion::set_use_wind_nodes);
-	ClassDB::bind_method(D_METHOD("get_use_wind_nodes"), &SecondaryMotion::get_use_wind_nodes);
+void Afterflow::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_groups", "groups"), &Afterflow::set_groups);
+	ClassDB::bind_method(D_METHOD("get_groups"), &Afterflow::get_groups);
+	ClassDB::bind_method(D_METHOD("set_colliders", "colliders"), &Afterflow::set_colliders);
+	ClassDB::bind_method(D_METHOD("get_colliders"), &Afterflow::get_colliders);
+	ClassDB::bind_method(D_METHOD("set_substep_hz", "hz"), &Afterflow::set_substep_hz);
+	ClassDB::bind_method(D_METHOD("get_substep_hz"), &Afterflow::get_substep_hz);
+	ClassDB::bind_method(D_METHOD("set_max_substeps", "count"), &Afterflow::set_max_substeps);
+	ClassDB::bind_method(D_METHOD("get_max_substeps"), &Afterflow::get_max_substeps);
+	ClassDB::bind_method(D_METHOD("set_iterations", "count"), &Afterflow::set_iterations);
+	ClassDB::bind_method(D_METHOD("get_iterations"), &Afterflow::get_iterations);
+	ClassDB::bind_method(D_METHOD("set_gravity", "gravity"), &Afterflow::set_gravity);
+	ClassDB::bind_method(D_METHOD("get_gravity"), &Afterflow::get_gravity);
+	ClassDB::bind_method(D_METHOD("set_teleport_distance", "metres"), &Afterflow::set_teleport_distance);
+	ClassDB::bind_method(D_METHOD("get_teleport_distance"), &Afterflow::get_teleport_distance);
+	ClassDB::bind_method(D_METHOD("set_teleport_angle_degrees", "degrees"), &Afterflow::set_teleport_angle_degrees);
+	ClassDB::bind_method(D_METHOD("get_teleport_angle_degrees"), &Afterflow::get_teleport_angle_degrees);
+	ClassDB::bind_method(D_METHOD("set_teleport_mode", "mode"), &Afterflow::set_teleport_mode);
+	ClassDB::bind_method(D_METHOD("get_teleport_mode"), &Afterflow::get_teleport_mode);
+	ClassDB::bind_method(D_METHOD("set_extrapolate", "enabled"), &Afterflow::set_extrapolate);
+	ClassDB::bind_method(D_METHOD("get_extrapolate"), &Afterflow::get_extrapolate);
+	ClassDB::bind_method(D_METHOD("set_center_bone", "bone"), &Afterflow::set_center_bone);
+	ClassDB::bind_method(D_METHOD("get_center_bone"), &Afterflow::get_center_bone);
+	ClassDB::bind_method(D_METHOD("set_external_force", "acceleration"), &Afterflow::set_external_force);
+	ClassDB::bind_method(D_METHOD("get_external_force"), &Afterflow::get_external_force);
+	ClassDB::bind_method(D_METHOD("set_wind_velocity", "acceleration"), &Afterflow::set_wind_velocity);
+	ClassDB::bind_method(D_METHOD("get_wind_velocity"), &Afterflow::get_wind_velocity);
+	ClassDB::bind_method(D_METHOD("set_wind_turbulence", "value"), &Afterflow::set_wind_turbulence);
+	ClassDB::bind_method(D_METHOD("get_wind_turbulence"), &Afterflow::get_wind_turbulence);
+	ClassDB::bind_method(D_METHOD("set_wind_frequency", "hz"), &Afterflow::set_wind_frequency);
+	ClassDB::bind_method(D_METHOD("get_wind_frequency"), &Afterflow::get_wind_frequency);
+	ClassDB::bind_method(D_METHOD("set_use_wind_nodes", "enabled"), &Afterflow::set_use_wind_nodes);
+	ClassDB::bind_method(D_METHOD("get_use_wind_nodes"), &Afterflow::get_use_wind_nodes);
 
-	ClassDB::bind_method(D_METHOD("reset"), &SecondaryMotion::reset);
-	ClassDB::bind_method(D_METHOD("rebuild"), &SecondaryMotion::rebuild);
-	ClassDB::bind_method(D_METHOD("add_impulse", "velocity"), &SecondaryMotion::add_impulse);
-	ClassDB::bind_method(D_METHOD("transition_to", "preset", "seconds"), &SecondaryMotion::transition_to, DEFVAL(0.3));
-	ClassDB::bind_method(D_METHOD("set_group_influence", "group", "influence"), &SecondaryMotion::set_group_influence);
-	ClassDB::bind_method(D_METHOD("find_group", "name"), &SecondaryMotion::find_group);
-	ClassDB::bind_method(D_METHOD("get_chain_points"), &SecondaryMotion::get_chain_points);
-	ClassDB::bind_method(D_METHOD("get_chain_anim_points"), &SecondaryMotion::get_chain_anim_points);
-	ClassDB::bind_method(D_METHOD("get_chain_bone_names"), &SecondaryMotion::get_chain_bone_names);
-	ClassDB::bind_method(D_METHOD("get_chain_group_names"), &SecondaryMotion::get_chain_group_names);
-	ClassDB::bind_method(D_METHOD("get_debug_data"), &SecondaryMotion::get_debug_data);
-	ClassDB::bind_method(D_METHOD("get_stats"), &SecondaryMotion::get_stats);
+	ClassDB::bind_method(D_METHOD("reset"), &Afterflow::reset);
+	ClassDB::bind_method(D_METHOD("rebuild"), &Afterflow::rebuild);
+	ClassDB::bind_method(D_METHOD("add_impulse", "velocity"), &Afterflow::add_impulse);
+	ClassDB::bind_method(D_METHOD("transition_to", "preset", "seconds"), &Afterflow::transition_to, DEFVAL(0.3));
+	ClassDB::bind_method(D_METHOD("set_group_influence", "group", "influence"), &Afterflow::set_group_influence);
+	ClassDB::bind_method(D_METHOD("find_group", "name"), &Afterflow::find_group);
+	ClassDB::bind_method(D_METHOD("get_chain_points"), &Afterflow::get_chain_points);
+	ClassDB::bind_method(D_METHOD("get_chain_anim_points"), &Afterflow::get_chain_anim_points);
+	ClassDB::bind_method(D_METHOD("get_chain_bone_names"), &Afterflow::get_chain_bone_names);
+	ClassDB::bind_method(D_METHOD("get_chain_group_names"), &Afterflow::get_chain_group_names);
+	ClassDB::bind_method(D_METHOD("get_debug_data"), &Afterflow::get_debug_data);
+	ClassDB::bind_method(D_METHOD("get_stats"), &Afterflow::get_stats);
 
-	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "groups", PROPERTY_HINT_TYPE_STRING, String::num_int64(Variant::OBJECT) + "/" + String::num_int64(PROPERTY_HINT_RESOURCE_TYPE) + ":SMGroup"), "set_groups", "get_groups");
-	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "colliders", PROPERTY_HINT_TYPE_STRING, String::num_int64(Variant::OBJECT) + "/" + String::num_int64(PROPERTY_HINT_RESOURCE_TYPE) + ":SMCollider"), "set_colliders", "get_colliders");
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "groups", PROPERTY_HINT_TYPE_STRING, String::num_int64(Variant::OBJECT) + "/" + String::num_int64(PROPERTY_HINT_RESOURCE_TYPE) + ":AFGroup"), "set_groups", "get_groups");
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "colliders", PROPERTY_HINT_TYPE_STRING, String::num_int64(Variant::OBJECT) + "/" + String::num_int64(PROPERTY_HINT_RESOURCE_TYPE) + ":AFCollider"), "set_colliders", "get_colliders");
 	ADD_GROUP("Time", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "substep_hz", PROPERTY_HINT_RANGE, "30,1000,1,suffix:Hz"), "set_substep_hz", "get_substep_hz");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_substeps", PROPERTY_HINT_RANGE, "1,64,1"), "set_max_substeps", "get_max_substeps");
@@ -136,61 +136,61 @@ void SecondaryMotion::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("teleported"));
 }
 
-void SecondaryMotion::_notification(int p_what) {
+void Afterflow::_notification(int p_what) {
 	(void)p_what;
 }
 
-void SecondaryMotion::_skeleton_changed(Skeleton3D *p_old, Skeleton3D *p_new) {
+void Afterflow::_skeleton_changed(Skeleton3D *p_old, Skeleton3D *p_new) {
 	(void)p_old;
 	(void)p_new;
 	dirty_ = true;
 }
 
-void SecondaryMotion::set_groups(const TypedArray<SMGroup> &p_groups) {
+void Afterflow::set_groups(const TypedArray<AFGroup> &p_groups) {
 	groups = p_groups;
 	dirty_ = true;
 }
 
-void SecondaryMotion::set_colliders(const TypedArray<SMCollider> &p_colliders) {
+void Afterflow::set_colliders(const TypedArray<AFCollider> &p_colliders) {
 	colliders = p_colliders;
 	dirty_ = true;
 }
 
-void SecondaryMotion::set_substep_hz(float p_v) {
+void Afterflow::set_substep_hz(float p_v) {
 	substep_hz = std::max(1.0f, p_v);
 }
 
-void SecondaryMotion::set_center_bone(const String &p_v) {
+void Afterflow::set_center_bone(const String &p_v) {
 	center_bone = p_v;
 	dirty_ = true;
 }
 
-void SecondaryMotion::reset() {
+void Afterflow::reset() {
 	reset_requested_ = true;
 	sys_.reset();
 }
 
-void SecondaryMotion::rebuild() {
+void Afterflow::rebuild() {
 	dirty_ = true;
 	_ensure_built();
 }
 
-void SecondaryMotion::add_impulse(const Vector3 &p_velocity) {
+void Afterflow::add_impulse(const Vector3 &p_velocity) {
 	pending_impulse_ += p_velocity;
 }
 
-Ref<SMGroup> SecondaryMotion::find_group(const String &p_name) const {
+Ref<AFGroup> Afterflow::find_group(const String &p_name) const {
 	for (int i = 0; i < groups.size(); i++) {
-		const Ref<SMGroup> g = groups[i];
+		const Ref<AFGroup> g = groups[i];
 		if (g.is_valid() && g->group_name == p_name) {
 			return g;
 		}
 	}
-	return Ref<SMGroup>();
+	return Ref<AFGroup>();
 }
 
-void SecondaryMotion::set_group_influence(const String &p_group, float p_influence) {
-	const Ref<SMGroup> g = find_group(p_group);
+void Afterflow::set_group_influence(const String &p_group, float p_influence) {
+	const Ref<AFGroup> g = find_group(p_group);
 	if (g.is_valid()) {
 		g->set_influence(p_influence);
 	}
@@ -199,7 +199,7 @@ void SecondaryMotion::set_group_influence(const String &p_group, float p_influen
 // ---------------------------------------------------------------------------------------------
 // building
 
-bool SecondaryMotion::_find_chains(Skeleton3D *p_sk, const Ref<SMGroup> &p_group, std::vector<std::vector<int>> &r_chains, int &r_kind) const {
+bool Afterflow::_find_chains(Skeleton3D *p_sk, const Ref<AFGroup> &p_group, std::vector<std::vector<int>> &r_chains, int &r_kind) const {
 	r_chains.clear();
 	const int n = p_sk->get_bone_count();
 	Ref<RegEx> root_re;
@@ -207,14 +207,14 @@ bool SecondaryMotion::_find_chains(Skeleton3D *p_sk, const Ref<SMGroup> &p_group
 	if (!p_group->root_pattern.is_empty()) {
 		root_re = RegEx::create_from_string(p_group->root_pattern);
 		if (root_re.is_null() || !root_re->is_valid()) {
-			UtilityFunctions::push_error("SecondaryMotion: bad root_pattern in group ", p_group->group_name);
+			UtilityFunctions::push_error("Afterflow: bad root_pattern in group ", p_group->group_name);
 			return false;
 		}
 	}
 	if (!p_group->member_pattern.is_empty()) {
 		member_re = RegEx::create_from_string(p_group->member_pattern);
 		if (member_re.is_null() || !member_re->is_valid()) {
-			UtilityFunctions::push_error("SecondaryMotion: bad member_pattern in group ", p_group->group_name);
+			UtilityFunctions::push_error("Afterflow: bad member_pattern in group ", p_group->group_name);
 			return false;
 		}
 	}
@@ -323,9 +323,9 @@ bool SecondaryMotion::_find_chains(Skeleton3D *p_sk, const Ref<SMGroup> &p_group
 	r_chains.swap(sorted);
 	// kind
 	r_kind = int(p_group->kind);
-	if (p_group->kind == SMGroup::KIND_AUTO) {
+	if (p_group->kind == AFGroup::KIND_AUTO) {
 		if (r_chains.size() < 2) {
-			r_kind = SMGroup::KIND_CHAINS;
+			r_kind = AFGroup::KIND_CHAINS;
 		} else {
 			std::vector<float> s = sorted_az;
 			std::sort(s.begin(), s.end());
@@ -333,14 +333,14 @@ bool SecondaryMotion::_find_chains(Skeleton3D *p_sk, const Ref<SMGroup> &p_group
 			for (size_t i = 1; i < s.size(); i++) {
 				gap = std::max(gap, s[i] - s[i - 1]);
 			}
-			r_kind = gap < float(Math::TAU) / 3.0f ? SMGroup::KIND_RING : SMGroup::KIND_SHEET;
+			r_kind = gap < float(Math::TAU) / 3.0f ? AFGroup::KIND_RING : AFGroup::KIND_SHEET;
 		}
 	}
 	return true;
 }
 
-void SecondaryMotion::_sample_profile(const GroupMap &p_map, const Ref<SMProfile> &p_profile, std::vector<sm::ParticleParams> &r_params, sm::GroupSettings &r_settings) const {
-	Ref<SMProfile> pr = p_profile;
+void Afterflow::_sample_profile(const GroupMap &p_map, const Ref<AFProfile> &p_profile, std::vector<af::ParticleParams> &r_params, af::GroupSettings &r_settings) const {
+	Ref<AFProfile> pr = p_profile;
 	if (pr.is_null()) {
 		pr.instantiate();
 	}
@@ -350,18 +350,18 @@ void SecondaryMotion::_sample_profile(const GroupMap &p_map, const Ref<SMProfile
 		const int nb = int(cm.bones.size());
 		for (int j = 0; j <= nb; j++) {
 			const float t = nb > 1 ? float(std::max(0, j - 1)) / float(nb - 1) : 1.0f;
-			sm::ParticleParams pp;
-			const float mass = SMProfile::sample(pr->mass_curve, pr->mass, t);
+			af::ParticleParams pp;
+			const float mass = AFProfile::sample(pr->mass_curve, pr->mass, t);
 			pp.inv_mass = mass > 1e-6f ? 1.0f / mass : 1.0f;
-			pp.radius = SMProfile::sample(pr->radius_curve, pr->radius, t) * scale_;
-			pp.drag = SMProfile::sample(pr->drag_curve, pr->drag, t);
-			pp.stiffness = SMProfile::sample(pr->stiffness_curve, pr->stiffness, t);
-			pp.angle_limit = SMProfile::sample(pr->angle_limit_curve, pr->angle_limit_degrees, t) * float(Math::PI / 180.0);
-			pp.tether = SMProfile::sample(pr->tether_curve, pr->tether, t) * scale_;
-			pp.backstop = pr->backstop < 0.0f ? -1.0f : SMProfile::sample(pr->backstop_curve, pr->backstop, t) * scale_;
-			pp.gravity_scale = SMProfile::sample(pr->gravity_curve, pr->gravity_scale, t);
-			pp.wind_scale = SMProfile::sample(pr->wind_curve, pr->wind_scale, t);
-			pp.weight = SMProfile::sample(pr->weight_curve, pr->weight, t);
+			pp.radius = AFProfile::sample(pr->radius_curve, pr->radius, t) * scale_;
+			pp.drag = AFProfile::sample(pr->drag_curve, pr->drag, t);
+			pp.stiffness = AFProfile::sample(pr->stiffness_curve, pr->stiffness, t);
+			pp.angle_limit = AFProfile::sample(pr->angle_limit_curve, pr->angle_limit_degrees, t) * float(Math::PI / 180.0);
+			pp.tether = AFProfile::sample(pr->tether_curve, pr->tether, t) * scale_;
+			pp.backstop = pr->backstop < 0.0f ? -1.0f : AFProfile::sample(pr->backstop_curve, pr->backstop, t) * scale_;
+			pp.gravity_scale = AFProfile::sample(pr->gravity_curve, pr->gravity_scale, t);
+			pp.wind_scale = AFProfile::sample(pr->wind_curve, pr->wind_scale, t);
+			pp.weight = AFProfile::sample(pr->weight_curve, pr->weight, t);
 			pp.friction = pr->friction;
 			r_params.push_back(pp);
 		}
@@ -380,7 +380,7 @@ void SecondaryMotion::_sample_profile(const GroupMap &p_map, const Ref<SMProfile
 	r_settings.twist_to_surface = pr->twist_to_surface;
 }
 
-static void push_params(sm::System &sys, const std::vector<int> &chains, const std::vector<int> &core_chain_of, const std::vector<sm::ParticleParams> &params) {
+static void push_params(af::System &sys, const std::vector<int> &chains, const std::vector<int> &core_chain_of, const std::vector<af::ParticleParams> &params) {
 	size_t k = 0;
 	for (int ci : chains) {
 		const int cc = core_chain_of[ci];
@@ -392,9 +392,9 @@ static void push_params(sm::System &sys, const std::vector<int> &chains, const s
 	}
 }
 
-void SecondaryMotion::_apply_profile(GroupMap &p_map) {
-	std::vector<sm::ParticleParams> params;
-	sm::GroupSettings gs = sys_.group(p_map.core_group);
+void Afterflow::_apply_profile(GroupMap &p_map) {
+	std::vector<af::ParticleParams> params;
+	af::GroupSettings gs = sys_.group(p_map.core_group);
 	_sample_profile(p_map, p_map.active, params, gs);
 	std::vector<int> core_of(chains_.size());
 	for (size_t i = 0; i < chains_.size(); i++) {
@@ -405,7 +405,7 @@ void SecondaryMotion::_apply_profile(GroupMap &p_map) {
 	p_map.profile_version = p_map.active.is_valid() ? p_map.active->version : 0;
 }
 
-void SecondaryMotion::_ensure_built() {
+void Afterflow::_ensure_built() {
 	Skeleton3D *sk = get_skeleton();
 	if (sk == nullptr) {
 		built_ = false;
@@ -421,7 +421,7 @@ void SecondaryMotion::_ensure_built() {
 		if (!dirty_) {
 			int valid_groups = 0;
 			for (int i = 0; i < groups.size(); i++) {
-				const Ref<SMGroup> g = groups[i];
+				const Ref<AFGroup> g = groups[i];
 				valid_groups += (g.is_valid() && g->enabled) ? 1 : 0;
 			}
 			int built_groups = 0;
@@ -452,14 +452,14 @@ void SecondaryMotion::_ensure_built() {
 	center_bone_index_ = center_bone.is_empty() ? -1 : sk->find_bone(center_bone);
 
 	for (int gi = 0; gi < groups.size(); gi++) {
-		const Ref<SMGroup> g = groups[gi];
+		const Ref<AFGroup> g = groups[gi];
 		if (g.is_null() || !g->enabled) {
 			continue;
 		}
 		std::vector<std::vector<int>> found;
-		int kind = SMGroup::KIND_CHAINS;
+		int kind = AFGroup::KIND_CHAINS;
 		if (!_find_chains(sk, g, found, kind)) {
-			UtilityFunctions::push_warning("SecondaryMotion: group '", g->group_name, "' found no chains");
+			UtilityFunctions::push_warning("Afterflow: group '", g->group_name, "' found no chains");
 			GroupMap m;
 			m.group = g;
 			m.structure_version = g->structure_version;
@@ -470,8 +470,8 @@ void SecondaryMotion::_ensure_built() {
 		m.group = g;
 		m.active = g->profile;
 		m.structure_version = g->structure_version;
-		sm::GroupSettings gs;
-		gs.kind = kind == SMGroup::KIND_RING ? sm::GroupKind::Ring : (kind == SMGroup::KIND_SHEET ? sm::GroupKind::Sheet : sm::GroupKind::Chains);
+		af::GroupSettings gs;
+		gs.kind = kind == AFGroup::KIND_RING ? af::GroupKind::Ring : (kind == AFGroup::KIND_SHEET ? af::GroupKind::Sheet : af::GroupKind::Chains);
 		gs.link_diagonal = g->link_diagonal;
 		gs.edge_collision = g->edge_collision;
 		gs.self_collision = g->self_collision;
@@ -501,11 +501,11 @@ void SecondaryMotion::_ensure_built() {
 		maps_.push_back(m);
 	}
 	for (int i = 0; i < colliders.size(); i++) {
-		const Ref<SMCollider> c = colliders[i];
+		const Ref<AFCollider> c = colliders[i];
 		if (c.is_null()) {
 			continue;
 		}
-		sm::ColliderDesc d;
+		af::ColliderDesc d;
 		sys_.add_collider(d);
 		collider_refs_.push_back(c);
 		collider_bones_.push_back(c->bone.is_empty() ? -1 : sk->find_bone(c->bone));
@@ -523,7 +523,7 @@ void SecondaryMotion::_ensure_built() {
 // ---------------------------------------------------------------------------------------------
 // per frame
 
-sm::Xform SecondaryMotion::_root_world(Skeleton3D *p_sk) const {
+af::Xform Afterflow::_root_world(Skeleton3D *p_sk) const {
 	const Transform3D G = p_sk->get_global_transform();
 	if (center_bone_index_ >= 0) {
 		return to_sm(G * p_sk->get_bone_global_pose(center_bone_index_));
@@ -531,7 +531,7 @@ sm::Xform SecondaryMotion::_root_world(Skeleton3D *p_sk) const {
 	return to_sm(G);
 }
 
-void SecondaryMotion::_read_inputs(Skeleton3D *p_sk) {
+void Afterflow::_read_inputs(Skeleton3D *p_sk) {
 	const Transform3D G = p_sk->get_global_transform();
 	const Quaternion gq = G.basis.orthonormalized().get_quaternion();
 	for (const ChainMap &cm : chains_) {
@@ -546,12 +546,12 @@ void SecondaryMotion::_read_inputs(Skeleton3D *p_sk) {
 		sys_.anim_position(fp + int(cm.bones.size())) = to_sm(G.xform(T.xform(Vector3(0, cm.end_length, 0))));
 	}
 	for (size_t i = 0; i < collider_refs_.size(); i++) {
-		const Ref<SMCollider> &c = collider_refs_[i];
-		sm::ColliderDesc &d = sys_.collider(int(i));
+		const Ref<AFCollider> &c = collider_refs_[i];
+		af::ColliderDesc &d = sys_.collider(int(i));
 		const int b = c->bone.is_empty() ? -1 : (collider_bones_[i] >= 0 && String(p_sk->get_bone_name(collider_bones_[i])) == c->bone ? collider_bones_[i] : p_sk->find_bone(c->bone));
 		collider_bones_[i] = b;
 		d.enabled = c->enabled && (c->bone.is_empty() || b >= 0);
-		d.shape = sm::ColliderShape(int(c->shape));
+		d.shape = af::ColliderShape(int(c->shape));
 		d.radius_a = c->radius * scale_;
 		d.radius_b = (c->radius_end >= 0.0f ? c->radius_end : c->radius) * scale_;
 		d.half_height = std::max(0.0f, c->height * 0.5f - std::max(c->radius, c->radius_end)) * scale_;
@@ -566,7 +566,7 @@ void SecondaryMotion::_read_inputs(Skeleton3D *p_sk) {
 		}
 		const Transform3D T = m.backstop_bone >= 0 ? p_sk->get_bone_global_pose(m.backstop_bone) : Transform3D();
 		sys_.backstop_frame(m.core_group) = to_sm(G * T);
-		sm::GroupSettings &gs = sys_.group(m.core_group);
+		af::GroupSettings &gs = sys_.group(m.core_group);
 		gs.influence = m.group->influence;
 		gs.edge_collision = m.group->edge_collision;
 		gs.self_collision = m.group->self_collision;
@@ -574,14 +574,14 @@ void SecondaryMotion::_read_inputs(Skeleton3D *p_sk) {
 		gs.mutual_layer = m.group->mutual_layer;
 	}
 	sys_.root_transform() = _root_world(p_sk);
-	// wind: own value plus SMWind nodes in range of the skeleton
+	// wind: own value plus AFWind nodes in range of the skeleton
 	Vector3 wind = wind_velocity;
 	float turb = wind_turbulence;
 	float freq = wind_frequency;
 	if (use_wind_nodes && is_inside_tree()) {
-		const TypedArray<Node> nodes = get_tree()->get_nodes_in_group(SMWind::kGroup);
+		const TypedArray<Node> nodes = get_tree()->get_nodes_in_group(AFWind::kGroup);
 		for (int i = 0; i < nodes.size(); i++) {
-			const SMWind *w = Object::cast_to<SMWind>(nodes[i]);
+			const AFWind *w = Object::cast_to<AFWind>(nodes[i]);
 			if (w == nullptr) {
 				continue;
 			}
@@ -597,18 +597,18 @@ void SecondaryMotion::_read_inputs(Skeleton3D *p_sk) {
 	sys_.wind().turbulence = turb;
 	sys_.wind().frequency = freq;
 	sys_.external_acceleration() = to_sm(external_force);
-	sm::SystemSettings &ss = sys_.settings();
+	af::SystemSettings &ss = sys_.settings();
 	ss.step = 1.0f / substep_hz;
 	ss.max_substeps = std::max(1, max_substeps);
 	ss.iterations = std::max(1, iterations);
 	ss.gravity = to_sm(gravity);
 	ss.teleport_distance = teleport_distance;
 	ss.teleport_angle = teleport_angle_degrees * float(Math::PI / 180.0);
-	ss.teleport_mode = teleport_mode == TELEPORT_KEEP ? sm::TeleportMode::Keep : sm::TeleportMode::Reset;
+	ss.teleport_mode = teleport_mode == TELEPORT_KEEP ? af::TeleportMode::Keep : af::TeleportMode::Reset;
 	ss.extrapolate = extrapolate;
 }
 
-void SecondaryMotion::_write_outputs(Skeleton3D *p_sk) {
+void Afterflow::_write_outputs(Skeleton3D *p_sk) {
 	const Transform3D G = p_sk->get_global_transform();
 	const Quaternion ginv = G.basis.orthonormalized().get_quaternion().inverse();
 	for (const ChainMap &cm : chains_) {
@@ -622,17 +622,17 @@ void SecondaryMotion::_write_outputs(Skeleton3D *p_sk) {
 	}
 }
 
-void SecondaryMotion::_update_blend(GroupMap &p_map, float p_delta) {
+void Afterflow::_update_blend(GroupMap &p_map, float p_delta) {
 	if (p_map.target.is_null() && p_map.blend_length <= 0.0f) {
 		return;
 	}
 	p_map.blend_time += p_delta;
 	const float u = p_map.blend_length > 0.0f ? std::min(1.0f, p_map.blend_time / p_map.blend_length) : 1.0f;
 	const float s = u * u * (3.0f - 2.0f * u);
-	std::vector<sm::ParticleParams> to;
-	sm::GroupSettings to_settings = sys_.group(p_map.core_group);
+	std::vector<af::ParticleParams> to;
+	af::GroupSettings to_settings = sys_.group(p_map.core_group);
 	_sample_profile(p_map, p_map.target, to, to_settings);
-	std::vector<sm::ParticleParams> mixed(to.size());
+	std::vector<af::ParticleParams> mixed(to.size());
 	for (size_t i = 0; i < to.size(); i++) {
 		mixed[i] = i < p_map.from_params.size() ? lerp_params(p_map.from_params[i], to[i], s) : to[i];
 	}
@@ -644,19 +644,19 @@ void SecondaryMotion::_update_blend(GroupMap &p_map, float p_delta) {
 	lerp_dynamics(sys_.group(p_map.core_group), p_map.from_settings, to_settings, s);
 	if (u >= 1.0f) {
 		p_map.active = p_map.target;
-		p_map.target = Ref<SMProfile>();
+		p_map.target = Ref<AFProfile>();
 		p_map.blend_length = 0.0f;
 		p_map.profile_version = p_map.active.is_valid() ? p_map.active->version : 0;
 	}
 }
 
-void SecondaryMotion::transition_to(const Ref<SMPreset> &p_preset, float p_seconds) {
+void Afterflow::transition_to(const Ref<AFPreset> &p_preset, float p_seconds) {
 	_ensure_built();
 	for (GroupMap &m : maps_) {
 		if (m.core_group < 0) {
 			continue;
 		}
-		Ref<SMProfile> target = p_preset.is_valid() ? p_preset->get_profile(m.group->group_name) : Ref<SMProfile>();
+		Ref<AFProfile> target = p_preset.is_valid() ? p_preset->get_profile(m.group->group_name) : Ref<AFProfile>();
 		if (target.is_null()) {
 			target = m.group->profile;
 		}
@@ -682,7 +682,7 @@ void SecondaryMotion::transition_to(const Ref<SMPreset> &p_preset, float p_secon
 	}
 }
 
-void SecondaryMotion::_process_modification_with_delta(double p_delta) {
+void Afterflow::_process_modification_with_delta(double p_delta) {
 	Skeleton3D *sk = get_skeleton();
 	if (sk == nullptr) {
 		return;
@@ -731,7 +731,7 @@ void SecondaryMotion::_process_modification_with_delta(double p_delta) {
 // ---------------------------------------------------------------------------------------------
 // queries
 
-Array SecondaryMotion::get_chain_points() const {
+Array Afterflow::get_chain_points() const {
 	Array out;
 	for (const ChainMap &cm : chains_) {
 		PackedVector3Array pts;
@@ -744,20 +744,20 @@ Array SecondaryMotion::get_chain_points() const {
 	return out;
 }
 
-Array SecondaryMotion::get_chain_anim_points() const {
+Array Afterflow::get_chain_anim_points() const {
 	Array out;
 	for (const ChainMap &cm : chains_) {
 		PackedVector3Array pts;
 		const int fp = sys_.chain_first_particle(cm.core_chain);
 		for (int j = 0; j < sys_.chain_particle_count(cm.core_chain); j++) {
-			pts.push_back(to_gd(const_cast<sm::System &>(sys_).anim_position(fp + j)));
+			pts.push_back(to_gd(const_cast<af::System &>(sys_).anim_position(fp + j)));
 		}
 		out.push_back(pts);
 	}
 	return out;
 }
 
-Array SecondaryMotion::get_chain_bone_names() const {
+Array Afterflow::get_chain_bone_names() const {
 	Array out;
 	Skeleton3D *sk = get_skeleton();
 	for (const ChainMap &cm : chains_) {
@@ -770,7 +770,7 @@ Array SecondaryMotion::get_chain_bone_names() const {
 	return out;
 }
 
-PackedStringArray SecondaryMotion::get_chain_group_names() const {
+PackedStringArray Afterflow::get_chain_group_names() const {
 	PackedStringArray out;
 	for (const ChainMap &cm : chains_) {
 		out.push_back(maps_[cm.map].group->group_name);
@@ -778,7 +778,7 @@ PackedStringArray SecondaryMotion::get_chain_group_names() const {
 	return out;
 }
 
-Dictionary SecondaryMotion::get_debug_data() const {
+Dictionary Afterflow::get_debug_data() const {
 	Dictionary d;
 	PackedVector3Array particles;
 	PackedFloat32Array radii;
@@ -790,7 +790,7 @@ Dictionary SecondaryMotion::get_debug_data() const {
 		chains.push_back(n);
 		for (int j = 0; j < n; j++) {
 			particles.push_back(to_gd(sys_.output_position(fp + j)));
-			radii.push_back(const_cast<sm::System &>(sys_).params(fp + j).radius);
+			radii.push_back(const_cast<af::System &>(sys_).params(fp + j).radius);
 		}
 	}
 	PackedInt32Array links;
@@ -805,8 +805,8 @@ Dictionary SecondaryMotion::get_debug_data() const {
 	}
 	Array cols;
 	for (size_t i = 0; i < collider_refs_.size(); i++) {
-		const sm::Xform x = const_cast<sm::System &>(sys_).collider_transform(int(i));
-		const sm::ColliderDesc &cd = const_cast<sm::System &>(sys_).collider(int(i));
+		const af::Xform x = const_cast<af::System &>(sys_).collider_transform(int(i));
+		const af::ColliderDesc &cd = const_cast<af::System &>(sys_).collider(int(i));
 		Dictionary c;
 		c["shape"] = int(cd.shape);
 		c["transform"] = Transform3D(Basis(to_gd(x.rot)), to_gd(x.pos));
@@ -826,7 +826,7 @@ Dictionary SecondaryMotion::get_debug_data() const {
 	return d;
 }
 
-Dictionary SecondaryMotion::get_stats() const {
+Dictionary Afterflow::get_stats() const {
 	Dictionary d;
 	d["built"] = built_;
 	d["groups"] = int(maps_.size());

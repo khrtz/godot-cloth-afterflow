@@ -1,10 +1,10 @@
-// SecondaryMotion: a SkeletonModifier3D that runs the XPBD bone-chain solver of src/core on one
+// Afterflow: a SkeletonModifier3D that runs the XPBD bone-chain solver of src/core on one
 // skeleton. It reads the animated pose once per frame, advances the solver with fixed internal steps
 // and writes the bone rotations back once.
 #pragma once
 
-#include "core/sm_solver.h"
-#include "sm_resources.h"
+#include "core/af_solver.h"
+#include "af_resources.h"
 
 #include <godot_cpp/classes/skeleton3d.hpp>
 #include <godot_cpp/classes/skeleton_modifier3d.hpp>
@@ -14,8 +14,8 @@
 
 namespace godot {
 
-class SecondaryMotion : public SkeletonModifier3D {
-	GDCLASS(SecondaryMotion, SkeletonModifier3D)
+class Afterflow : public SkeletonModifier3D {
+	GDCLASS(Afterflow, SkeletonModifier3D)
 
 public:
 	enum TeleportMode {
@@ -28,16 +28,16 @@ protected:
 	void _notification(int p_what);
 
 public:
-	SecondaryMotion();
+	Afterflow();
 
 	void _process_modification_with_delta(double p_delta) override;
 	void _skeleton_changed(Skeleton3D *p_old, Skeleton3D *p_new) override;
 
 	// properties
-	void set_groups(const TypedArray<SMGroup> &p_groups);
-	TypedArray<SMGroup> get_groups() const { return groups; }
-	void set_colliders(const TypedArray<SMCollider> &p_colliders);
-	TypedArray<SMCollider> get_colliders() const { return colliders; }
+	void set_groups(const TypedArray<AFGroup> &p_groups);
+	TypedArray<AFGroup> get_groups() const { return groups; }
+	void set_colliders(const TypedArray<AFCollider> &p_colliders);
+	TypedArray<AFCollider> get_colliders() const { return colliders; }
 	void set_substep_hz(float p_v);
 	float get_substep_hz() const { return substep_hz; }
 	void set_max_substeps(int p_v) { max_substeps = p_v; }
@@ -71,9 +71,9 @@ public:
 	void reset();
 	void rebuild();
 	void add_impulse(const Vector3 &p_velocity);
-	void transition_to(const Ref<SMPreset> &p_preset, float p_seconds);
+	void transition_to(const Ref<AFPreset> &p_preset, float p_seconds);
 	void set_group_influence(const String &p_group, float p_influence);
-	Ref<SMGroup> find_group(const String &p_name) const;
+	Ref<AFGroup> find_group(const String &p_name) const;
 	Array get_chain_points() const; // world, shown pose: PackedVector3Array per chain (joints + tip)
 	Array get_chain_anim_points() const; // world, animated pose
 	Array get_chain_bone_names() const; // PackedStringArray per chain
@@ -83,17 +83,17 @@ public:
 
 private:
 	struct GroupMap {
-		Ref<SMGroup> group;
-		Ref<SMProfile> active; // the profile in use (the group's own, or one from a preset)
+		Ref<AFGroup> group;
+		Ref<AFProfile> active; // the profile in use (the group's own, or one from a preset)
 		uint64_t structure_version = 0;
 		uint64_t profile_version = 0;
 		int core_group = -1;
 		int backstop_bone = -1;
 		std::vector<int> chains; // indices into chains_
 		// preset transition
-		Ref<SMProfile> target;
-		std::vector<sm::ParticleParams> from_params;
-		sm::GroupSettings from_settings;
+		Ref<AFProfile> target;
+		std::vector<af::ParticleParams> from_params;
+		af::GroupSettings from_settings;
 		float blend_time = 0.0f;
 		float blend_length = 0.0f;
 	};
@@ -106,16 +106,16 @@ private:
 	};
 
 	void _ensure_built();
-	bool _find_chains(Skeleton3D *p_sk, const Ref<SMGroup> &p_group, std::vector<std::vector<int>> &r_chains, int &r_kind) const;
-	void _sample_profile(const GroupMap &p_map, const Ref<SMProfile> &p_profile, std::vector<sm::ParticleParams> &r_params, sm::GroupSettings &r_settings) const;
+	bool _find_chains(Skeleton3D *p_sk, const Ref<AFGroup> &p_group, std::vector<std::vector<int>> &r_chains, int &r_kind) const;
+	void _sample_profile(const GroupMap &p_map, const Ref<AFProfile> &p_profile, std::vector<af::ParticleParams> &r_params, af::GroupSettings &r_settings) const;
 	void _apply_profile(GroupMap &p_map);
 	void _update_blend(GroupMap &p_map, float p_delta);
 	void _read_inputs(Skeleton3D *p_sk);
 	void _write_outputs(Skeleton3D *p_sk);
-	sm::Xform _root_world(Skeleton3D *p_sk) const;
+	af::Xform _root_world(Skeleton3D *p_sk) const;
 
-	TypedArray<SMGroup> groups;
-	TypedArray<SMCollider> colliders;
+	TypedArray<AFGroup> groups;
+	TypedArray<AFCollider> colliders;
 	float substep_hz = 240.0f;
 	int max_substeps = 8;
 	int iterations = 1;
@@ -131,11 +131,11 @@ private:
 	float wind_frequency = 0.6f;
 	bool use_wind_nodes = true;
 
-	sm::System sys_;
+	af::System sys_;
 	std::vector<GroupMap> maps_;
 	std::vector<ChainMap> chains_;
 	std::vector<int> collider_bones_;
-	std::vector<Ref<SMCollider>> collider_refs_;
+	std::vector<Ref<AFCollider>> collider_refs_;
 	int center_bone_index_ = -1;
 	float scale_ = 1.0f;
 	bool dirty_ = true;
@@ -149,4 +149,4 @@ private:
 
 } // namespace godot
 
-VARIANT_ENUM_CAST(SecondaryMotion::TeleportMode);
+VARIANT_ENUM_CAST(Afterflow::TeleportMode);

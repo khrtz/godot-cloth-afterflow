@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace sm {
+namespace af {
 
 struct Vec3 {
 	float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -143,4 +143,4 @@ inline float closest_t_on_segment(const Vec3 &a, const Vec3 &b, const Vec3 &p) {
 // Closest points between segments [p0, p1] and [q0, q1]; returns parameters s (on p) and t (on q).
 void closest_segment_segment(const Vec3 &p0, const Vec3 &p1, const Vec3 &q0, const Vec3 &q1, float &s, float &t);
 
-} // namespace sm
+} // namespace af

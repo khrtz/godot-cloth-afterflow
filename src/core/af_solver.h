@@ -13,12 +13,12 @@
 // Constrained Dynamics", MIG 2016. M. Macklin et al., "Small Steps in Physics Simulation", SCA 2019.
 #pragma once
 
-#include "sm_math.h"
+#include "af_math.h"
 
 #include <cstdint>
 #include <vector>
 
-namespace sm {
+namespace af {
 
 enum class GroupKind : uint8_t {
 	Chains = 0, // independent chains (hair strands, ribbons, tails)
@@ -278,4 +278,4 @@ private:
 	std::vector<int> scratch_cells_;
 };
 
-} // namespace sm
+} // namespace af

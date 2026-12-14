@@ -3,14 +3,14 @@
 #define DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
 #include "doctest/doctest.h"
 
-#include "core/sm_solver.h"
+#include "core/af_solver.h"
 
 #include <cmath>
 #include <cstring>
 #include <functional>
 #include <vector>
 
-using namespace sm;
+using namespace af;
 
 namespace {
 

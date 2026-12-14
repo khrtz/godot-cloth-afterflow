@@ -1,5 +1,5 @@
 extends SceneTree
-## Headless smoke test: the extension loads, a SecondaryMotion builds chains from a regex on a
+## Headless smoke test: the extension loads, a Afterflow builds chains from a regex on a
 ## procedural skeleton, steps without NaN, and reset() acts in the frame it is called.
 ##   godot --headless --path . -s tests/godot/smoke.gd
 
@@ -19,7 +19,7 @@ func _initialize() -> void:
 
 
 func _main() -> void:
-	check(ClassDB.class_exists("SecondaryMotion"), "SecondaryMotion is registered")
+	check(ClassDB.class_exists("Afterflow"), "Afterflow is registered")
 	var root3d := Node3D.new()
 	root.add_child(root3d)
 	var sk := Skeleton3D.new()
@@ -38,14 +38,14 @@ func _main() -> void:
 			sk.set_bone_rest(i, t)
 			parent = i
 	sk.reset_bone_poses()
-	var sm = ClassDB.instantiate("SecondaryMotion")
-	var g = ClassDB.instantiate("SMGroup")
+	var sm = ClassDB.instantiate("Afterflow")
+	var g = ClassDB.instantiate("AFGroup")
 	g.group_name = "skirt"
 	g.root_pattern = r"^skirt_c\d+_1$"
 	g.member_pattern = r"^skirt_c\d+_\d+$"
-	g.profile = ClassDB.instantiate("SMProfile")
+	g.profile = ClassDB.instantiate("AFProfile")
 	sm.groups = [g]
-	var col = ClassDB.instantiate("SMCollider")
+	var col = ClassDB.instantiate("AFCollider")
 	col.bone = "hips"
 	col.shape = 1
 	col.radius = 0.07

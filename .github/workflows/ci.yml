@@ -34,7 +34,7 @@ jobs:
 
       - name: Core unit tests (doctest)
         shell: bash
-        run: ./build/tests/sm_core_tests*
+        run: ./build/tests/af_core_tests*
 
       - name: Download Godot 4.7 (Linux)
         if: matrix.platform == 'linux'
@@ -53,5 +53,5 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: secondary_motion-${{ matrix.platform }}
-          path: addons/secondary_motion/bin/*.${{ matrix.platform == 'windows' && 'dll' || 'so' }}
+          name: afterflow-${{ matrix.platform }}
+          path: addons/afterflow/bin/*.${{ matrix.platform == 'windows' && 'dll' || 'so' }}

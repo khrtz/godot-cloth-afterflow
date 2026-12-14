@@ -1,5 +1,5 @@
 {
-  "_doc": "SecondaryMotion setup of the measuring figure. Profile values: stiffness in Hz, drag in 1/s, lengths in metres, curves as [t, factor] from the root (t = 0) to the tip (t = 1).",
+  "_doc": "Afterflow setup of the measuring figure. Profile values: stiffness in Hz, drag in 1/s, lengths in metres, curves as [t, factor] from the root (t = 0) to the tip (t = 1).",
   "node": { "substep_hz": 240, "max_substeps": 8, "iterations": 1, "teleport_distance": 1.0, "teleport_angle_degrees": 60 },
   "groups": [
     {

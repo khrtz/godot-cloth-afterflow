@@ -1,12 +1,12 @@
-#include "sm_solver.h"
+#include "af_solver.h"
 
 #include <algorithm>
 #include <cmath>
 
-#ifdef SM_PROFILE
+#ifdef AF_PROFILE
 #include <chrono>
 #include <cstdio>
-namespace sm {
+namespace af {
 double g_prof[8];
 long long g_count[8];
 struct ProfScope {
@@ -15,15 +15,15 @@ struct ProfScope {
 	explicit ProfScope(int kk) : k(kk), t0(std::chrono::steady_clock::now()) {}
 	~ProfScope() { g_prof[k] += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(); }
 };
-} // namespace sm
-#define SM_PROF(k) ProfScope prof_##k(k)
-#define SM_COUNT(k) g_count[k]++
+} // namespace af
+#define AF_PROF(k) ProfScope prof_##k(k)
+#define AF_COUNT(k) g_count[k]++
 #else
-#define SM_PROF(k)
-#define SM_COUNT(k)
+#define AF_PROF(k)
+#define AF_COUNT(k)
 #endif
 
-namespace sm {
+namespace af {
 
 static constexpr float kPi = 3.14159265358979f;
 static constexpr float kTau = 6.28318530717959f;
@@ -310,7 +310,7 @@ void System::substep(float s0, float s1, float h) {
 	// the step starts where the last one ended (which may lie in the previous frame)
 	const Xform c0 = last_step_root_;
 	const Xform c1 = interpolate(root_prev_, root_cur_, s1);
-	SM_PROF(4);
+	AF_PROF(4);
 	// inputs are interpolated in the root's frame and carried by the interpolated root, so a turning
 	// character sweeps its pose along arcs, not chords
 	const Xform ip = root_prev_.inverse();
@@ -328,21 +328,21 @@ void System::substep(float s0, float s1, float h) {
 		g.backstop_step = c1 * interpolate(ip * g.backstop_prev, ic * g.backstop_cur, s1);
 	}
 	{
-		SM_PROF(0);
+		AF_PROF(0);
 		apply_inertia(c0, c1, h);
 		predict(h);
 	}
 	const int iters = std::max(1, settings_.iterations);
 	for (int it = 0; it < iters; it++) {
 		{
-			SM_PROF(1);
+			AF_PROF(1);
 			solve_constraints(h);
 		}
 		solve_self_collisions();
-		SM_PROF(2);
+		AF_PROF(2);
 		solve_collisions(it == iters - 1);
 	}
-	SM_PROF(3);
+	AF_PROF(3);
 	update_velocities(h);
 	for (Collider &c : colliders_) {
 		c.last = c.step1;
@@ -618,7 +618,7 @@ float System::collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &
 	if (col.bounded && outside(x, col.lo, col.hi) && outside(x_prev, col.lo, col.hi)) {
 		return 0.0f;
 	}
-	SM_COUNT(1);
+	AF_COUNT(1);
 	const_cast<Stats &>(stats_).point_tests++;
 	switch (d.shape) {
 		case ColliderShape::Sphere:
@@ -714,7 +714,7 @@ float System::collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &
 }
 
 void System::collide_point(int p, const Collider &col, bool record) {
-	SM_COUNT(0);
+	AF_COUNT(0);
 	Vec3 push;
 	const float len = collision_push(x_[p], x_prev_[p], col, params_[p].radius, push);
 	if (len > 0.0f) {
@@ -732,7 +732,7 @@ void System::collide_edge(int a, int b, const Collider &col) {
 	if (d.shape != ColliderShape::Capsule && d.shape != ColliderShape::Sphere) {
 		return;
 	}
-	SM_COUNT(2);
+	AF_COUNT(2);
 	const Vec3 &xa = x_[a];
 	const Vec3 &xb = x_[b];
 	if (std::max(xa.x, xb.x) < col.lo.x || std::max(xa.y, xb.y) < col.lo.y || std::max(xa.z, xb.z) < col.lo.z ||
@@ -748,12 +748,12 @@ void System::collide_edge(int a, int b, const Collider &col) {
 		const float half = 0.5f * length(xb - xa);
 		const float tm = closest_t_on_segment(ca, cb, mid);
 		const float reach = half + std::max(col.desc.radius_a, rb) + std::max(params_[a].radius, params_[b].radius);
-		SM_COUNT(3);
+		AF_COUNT(3);
 		if (length_sq(mid - lerp(ca, cb, tm)) > reach * reach) {
 			return;
 		}
 	}
-	SM_COUNT(4);
+	AF_COUNT(4);
 	stats_.edge_tests++;
 	float s, t;
 	closest_segment_segment(x_[a], x_[b], ca, cb, s, t);
@@ -995,7 +995,7 @@ void System::update_velocities(float h) {
 // cloth surface for Ring / Sheet groups, physics weight).
 void System::compute_output(float extra_time, float last_h) {
 	(void)last_h;
-	SM_PROF(5);
+	AF_PROF(5);
 	const Xform carry = root_cur_ * last_step_root_.inverse();
 	const size_t n = x_.size();
 	for (size_t i = 0; i < n; i++) {
@@ -1120,4 +1120,4 @@ void System::compute_output(float extra_time, float last_h) {
 	}
 }
 
-} // namespace sm
+} // namespace af

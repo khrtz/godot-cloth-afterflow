@@ -2,9 +2,9 @@ extends SceneTree
 ## Plays the measuring course once, headless, on the figure of bench/character_rig.json, with one rig,
 ## and prints the probe's report as one JSON line prefixed "REPORT ".
 ##
-##   godot --headless --fixed-fps 60 --path . -s bench/measure.gd -- --rig secondary [options]
+##   godot --headless --fixed-fps 60 --path . -s bench/measure.gd -- --rig afterflow [options]
 ##
-##   --rig secondary|standard|rigid     rigid = no simulation (the chains follow their parents)
+##   --rig afterflow|standard|rigid     rigid = no simulation (the chains follow their parents)
 ##   --frames <path>      per-frame values and joint positions (figure frame), JSON
 ##   --record <path>      every bone's transform per frame (figure frame) and the joints inside the
 ##                        body, for the renders (scripts/character/render_frames.py), JSON
@@ -13,7 +13,7 @@ extends SceneTree
 ##   --no-links           this addon without links between chains
 ##   --no-edges           this addon without edge collisions
 ##   --no-colliders       no colliders at all
-##   --set key=value      set a SecondaryMotion property (repeatable)
+##   --set key=value      set a Afterflow property (repeatable)
 ##   --perf <n>           n figures side by side; reports the modifiers' time per frame
 
 const Figure := preload("res://bench/character.gd")
@@ -32,7 +32,7 @@ var perf_usec: Array = []
 var record_frames: Array = []
 var record_path := ""
 var frames_path := ""
-var rig_name := "secondary"
+var rig_name := "afterflow"
 
 
 func _initialize() -> void:
@@ -86,9 +86,9 @@ func _make_figure(k: int, measured: bool) -> void:
 	var last: Node = null
 	var ends := {"skirt": 0.0766, "hair": 0.0784, "cape": 0.1249}
 	match rig_name:
-		"secondary":
-			last = Setups.build_secondary(fig, opts)
-			for gd in Setups.load_json(Setups.SECONDARY_JSON)["groups"]:
+		"afterflow":
+			last = Setups.build_afterflow(fig, opts)
+			for gd in Setups.load_json(Setups.AFTERFLOW_JSON)["groups"]:
 				ends[gd["name"]] = float(gd["end_length"])
 		"standard":
 			var rig = Setups.build_standard(fig, opts)
@@ -126,7 +126,7 @@ func _on_updated() -> void:
 	if drv.t <= 0.0 and probe.frames.size() > 0:
 		return
 	probe.sample(0.0)
-	if OS.has_environment("SM_BENCH_VERBOSE") and probe.frames.size() % 30 == 0:
+	if OS.has_environment("AF_BENCH_VERBOSE") and probe.frames.size() % 30 == 0:
 		print("t=%.2f frames=%d usec=%d" % [drv.t, probe.frames.size(), Time.get_ticks_msec()])
 	var us := 0.0
 	for w in watches:
@@ -186,8 +186,8 @@ func _finish() -> void:
 	rep["perf"] = {"figures": figs.size(), "frames": n, "usec_mean": mean / maxf(1.0, tail.size()),
 		"usec_median": tail[tail.size() / 2] if not tail.is_empty() else 0.0,
 		"usec_p95": Probe.percentile(tail, 0.95)}
-	if rig_name == "secondary":
-		rep["stats"] = figs[0].skeleton.get_node("SecondaryMotion").get_stats()
+	if rig_name == "afterflow":
+		rep["stats"] = figs[0].skeleton.get_node("Afterflow").get_stats()
 	rep["rig"] = rig_name
 	rep["fps"] = Engine.get_frames_per_second()
 	print("REPORT ", JSON.stringify(rep))

@@ -1,6 +1,6 @@
-# godot-secondary-motion
+# Afterflow
 
-A C++ GDExtension for Godot 4.7 that simulates hair, skirts, capes and accessories as bone chains with XPBD.
+Afterflow — a C++ GDExtension for Godot 4.7 that simulates hair, skirts, capes and accessories as bone chains with XPBD.
 
 [日本語](README.md) ・ English
 
@@ -27,11 +27,11 @@ It addresses, in the solver, the problems that remain when secondary motion is b
 
 ## Install
 
-Godot 4.7 or later. Copy `addons/secondary_motion/` into your project's `addons/`. Prebuilt libraries are CI artifacts (Windows and Linux, x86_64). To build:
+Godot 4.7 or later. Copy `addons/afterflow/` into your project's `addons/`. Prebuilt libraries are CI artifacts (Windows and Linux, x86_64). To build:
 
 ```bash
-git clone --recursive https://github.com/khrtz/godot-secondary-motion
-cd godot-secondary-motion
+git clone --recursive https://github.com/khrtz/godot-cloth-afterflow
+cd godot-cloth-afterflow
 pip install scons
 scons target=template_debug      # editor and debug runs
 scons target=template_release    # exported games
@@ -40,23 +40,23 @@ scons target=template_release    # exported games
 ## Minimal example
 
 ```gdscript
-var sm := SecondaryMotion.new()          # SkeletonModifier3D
-var skirt := SMGroup.new()
+var af := Afterflow.new()                # SkeletonModifier3D
+var skirt := AFGroup.new()
 skirt.group_name = "skirt"
 skirt.root_pattern = r"^skirt_c\d+_1$"   # chain roots
 skirt.member_pattern = r"^skirt_c\d+_\d+$"
-skirt.profile = SMProfile.new()          # stiffness, drag, radius, ... with root-to-tip curves
-sm.groups = [skirt]
+skirt.profile = AFProfile.new()          # stiffness, drag, radius, ... with root-to-tip curves
+af.groups = [skirt]
 
-var thigh := SMCollider.new()
+var thigh := AFCollider.new()
 thigh.bone = "LeftUpLeg"
-thigh.shape = SMCollider.SHAPE_CAPSULE
+thigh.shape = AFCollider.SHAPE_CAPSULE
 thigh.radius = 0.07
 thigh.height = 0.5
 thigh.offset = Transform3D(Basis(), Vector3(0, 0.22, 0))
-sm.colliders = [thigh]
+af.colliders = [thigh]
 
-$Skeleton3D.add_child(sm)
+$Skeleton3D.add_child(af)
 ```
 
 ## How it works (summary)

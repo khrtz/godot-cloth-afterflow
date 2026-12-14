@@ -1,6 +1,6 @@
-# godot-secondary-motion 設計書
+# Afterflow 設計書
 
-揺れモノ（髪・スカート・外套・リボン・装飾）の物理を、Godot 4.7 の GDExtension（C++）として作る。
+Afterflow は、揺れモノ（髪・スカート・外套・リボン・装飾）の物理を、Godot 4.7 の GDExtension（C++）として作る。
 基準は KawaiiPhysics（UE）、Magica Cloth 2（Unity）、PBR の上位タイトル（白銀の城、Tides of Annihilation、ウィッチャー4 のデモ）の揺れモノ。これらを、下の「合格の基準」の数値で上回ることを目標にする。
 
 ## 1. 合格の基準
@@ -37,13 +37,13 @@ core は Godot の型を一切使わない。境界で 1 コマに 1 回、骨�
 
 | 名前 | 種類 | 役割 |
 | --- | --- | --- |
-| `SecondaryMotion` | `SkeletonModifier3D` | 1 つの骨格の揺れモノ全体。アニメの姿勢を読み、解いた姿勢を書く。`_process_modification_with_delta` で動く |
-| `SMGroup` | Resource | 鎖の集まり 1 つ（例: スカート、後ろ髪、外套）。骨の選び方、種類（髪・輪・面・単体）、曲線、拘束の設定 |
-| `SMCollider` | Node3D（BoneAttachment3D の子に置く） | 球・カプセル・先細りのカプセル・箱・平面。どの群に効くかの層 |
-| `SMProfile` | Resource | 根元から先端への曲線の束（硬さ、抵抗、重力、半径、角度の上限、tether の長さ、物理の強さ） |
-| `SMPreset` | Resource | 群ごとの設定一式。状態（待機・戦闘・水中など）ごとに切り替え、時間をかけて混ぜる |
-| `SMWind` | Node3D（Area3D 可） | 向き・強さ・乱流。範囲に入った群に効く |
-| `SecondaryMotionServer` | Engine のシングルトン | 全 `SecondaryMotion` を集め、WorkerThreadPool で 1 体 1 仕事として並列に解く |
+| `Afterflow` | `SkeletonModifier3D` | 1 つの骨格の揺れモノ全体。アニメの姿勢を読み、解いた姿勢を書く。`_process_modification_with_delta` で動く |
+| `AFGroup` | Resource | 鎖の集まり 1 つ（例: スカート、後ろ髪、外套）。骨の選び方、種類（髪・輪・面・単体）、曲線、拘束の設定 |
+| `AFCollider` | Node3D（BoneAttachment3D の子に置く） | 球・カプセル・先細りのカプセル・箱・平面。どの群に効くかの層 |
+| `AFProfile` | Resource | 根元から先端への曲線の束（硬さ、抵抗、重力、半径、角度の上限、tether の長さ、物理の強さ） |
+| `AFPreset` | Resource | 群ごとの設定一式。状態（待機・戦闘・水中など）ごとに切り替え、時間をかけて混ぜる |
+| `AFWind` | Node3D（Area3D 可） | 向き・強さ・乱流。範囲に入った群に効く |
+| `AfterflowServer` | Engine のシングルトン | 全 `Afterflow` を集め、WorkerThreadPool で 1 体 1 仕事として並列に解く |
 
 ## 3. 時間の進め方（fps 非依存の核）
 

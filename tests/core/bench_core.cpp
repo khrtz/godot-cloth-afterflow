@@ -4,8 +4,8 @@
 //   240 Hz for 60 frames of 1/60 s while it moves at 3 m/s and turns;
 //   then N figures split over T threads (std::thread, one figure per job, like the engine's worker pool).
 //
-//   build/tests/sm_core_bench [figures=50] [threads=8]
-#include "core/sm_solver.h"
+//   build/tests/af_core_bench [figures=50] [threads=8]
+#include "core/af_solver.h"
 
 #include <algorithm>
 #include <atomic>
@@ -19,9 +19,9 @@
 #include <thread>
 #include <vector>
 
-using namespace sm;
-#ifdef SM_PROFILE
-namespace sm { extern double g_prof[8]; extern long long g_count[8]; }
+using namespace af;
+#ifdef AF_PROFILE
+namespace af { extern double g_prof[8]; extern long long g_count[8]; }
 #endif
 
 namespace {
@@ -60,7 +60,7 @@ struct Figure {
 			GroupSettings s;
 			s.kind = g.kind;
 			s.collision_mask = g.mask;
-			s.edge_collision = std::getenv("SM_NOEDGE") == nullptr;
+			s.edge_collision = std::getenv("AF_NOEDGE") == nullptr;
 			const int gi = sys.add_group(s);
 			for (int c = 0; c < g.chains; c++) {
 				sys.add_chain(gi, g.bones);
@@ -96,7 +96,7 @@ struct Figure {
 			d.radius_b = c.rb;
 			d.half_height = 0.5f * length(c.b - c.a);
 			d.layer = c.layer;
-			d.enabled = std::getenv("SM_NOCOL") == nullptr;
+			d.enabled = std::getenv("AF_NOCOL") == nullptr;
 			sys.add_collider(d);
 		}
 		sys.finalize();
@@ -237,7 +237,7 @@ int main(int argc, char **argv) {
 	std::printf("{\"particles\": %d, \"bones\": %d, \"colliders\": %d, \"substep_hz\": 240,\n", one.sys.particle_count(), one.bones, one.sys.collider_count());
 	std::printf(" \"one_figure_usec_per_frame_median\": %.1f,\n", runs[runs.size() / 2]);
 	std::printf(" \"usec_per_1000_bones_per_frame\": %.1f,\n", runs[runs.size() / 2] * 1000.0 / one.bones);
-#ifdef SM_PROFILE
+#ifdef AF_PROFILE
 	std::printf("profile (us per frame): inertia+predict %.1f constraints %.1f collisions %.1f velocities %.1f substeps %.1f output %.1f\n",
 			g_prof[0] / (8 * frames), g_prof[1] / (8 * frames), g_prof[2] / (8 * frames), g_prof[3] / (8 * frames), g_prof[4] / (8 * frames),
 			g_prof[5] / (8 * frames));

@@ -1,6 +1,6 @@
-# godot-secondary-motion
+# Afterflow
 
-Godot 4.7 の髪・スカート・外套・装飾の揺れを、骨の鎖の XPBD で解く C++ の GDExtension。
+Afterflow — Godot 4.7 の髪・スカート・外套・装飾の揺れを、骨の鎖の XPBD で解く C++ の GDExtension。
 
 日本語 ・ [English](README.en.md)
 
@@ -27,11 +27,11 @@ Godot 標準の `SpringBoneSimulator3D` で揺れ骨を組んだときに残る�
 
 ## インストール
 
-Godot 4.7 以上。`addons/secondary_motion/` を自分のプロジェクトの `addons/` に写します。ビルド済みのライブラリは CI の成果物（Windows / Linux の x86_64）にあります。自分でビルドする場合:
+Godot 4.7 以上。`addons/afterflow/` を自分のプロジェクトの `addons/` に写します。ビルド済みのライブラリは CI の成果物（Windows / Linux の x86_64）にあります。自分でビルドする場合:
 
 ```bash
-git clone --recursive https://github.com/khrtz/godot-secondary-motion
-cd godot-secondary-motion
+git clone --recursive https://github.com/khrtz/godot-cloth-afterflow
+cd godot-cloth-afterflow
 pip install scons
 scons target=template_debug      # エディターと debug 実行
 scons target=template_release    # 書き出したゲーム
@@ -40,23 +40,23 @@ scons target=template_release    # 書き出したゲーム
 ## 最小の使用例
 
 ```gdscript
-var sm := SecondaryMotion.new()          # SkeletonModifier3D
-var skirt := SMGroup.new()
+var af := Afterflow.new()                # SkeletonModifier3D
+var skirt := AFGroup.new()
 skirt.group_name = "skirt"
 skirt.root_pattern = r"^skirt_c\d+_1$"   # 鎖の根元
 skirt.member_pattern = r"^skirt_c\d+_\d+$"
-skirt.profile = SMProfile.new()          # 硬さ・抵抗・半径などと、根元から先端への曲線
-sm.groups = [skirt]
+skirt.profile = AFProfile.new()          # 硬さ・抵抗・半径などと、根元から先端への曲線
+af.groups = [skirt]
 
-var thigh := SMCollider.new()
+var thigh := AFCollider.new()
 thigh.bone = "LeftUpLeg"
-thigh.shape = SMCollider.SHAPE_CAPSULE
+thigh.shape = AFCollider.SHAPE_CAPSULE
 thigh.radius = 0.07
 thigh.height = 0.5
 thigh.offset = Transform3D(Basis(), Vector3(0, 0.22, 0))
-sm.colliders = [thigh]
+af.colliders = [thigh]
 
-$Skeleton3D.add_child(sm)
+$Skeleton3D.add_child(af)
 ```
 
 ## 仕組み（要約）

@@ -1,6 +1,6 @@
 """Render the side-by-side comparison frames for the README (Blender, background only).
 
-Left: "Godot SpringBoneSimulator3D" (poses["standard"]), right: "godot-secondary-motion" (poses["secondary"]).
+Left: "Godot SpringBoneSimulator3D" (poses["standard"]), right: "Afterflow" (poses["afterflow"]).
 Both use the character from build_character.py. Bone transforms come from a JSON written by the Godot
 bench; points that ended up inside the body are drawn as small red spheres.
 
@@ -20,8 +20,8 @@ No Pillow needed: the labels are text objects parented to the camera.
 Frames JSON
 -----------
     {"bones": [names], "fps": 30, "frames": [{"t": 3.0, "phase": "run",
-       "poses": {"standard": [[12 floats] per bone], "secondary": [...]},
-       "inside": {"standard": [[x,y,z], ...], "secondary": [...]}}]}
+       "poses": {"standard": [[12 floats] per bone], "afterflow": [...]},
+       "inside": {"standard": [[x,y,z], ...], "afterflow": [...]}}]}
 
 Pose floats are the global (skeleton space) transform of each listed bone in Godot axes, laid out like
 ``rest_global`` in character_rig.json: basis x, y, z columns then the origin. Bones not listed follow
@@ -42,7 +42,7 @@ C4 = C3.to_4x4()
 C4i = C4.inverted()
 
 ACCENT = (0.80, 0.10, 0.12)          # matches the cape; used for the right-hand label underline
-LABELS = ("Godot SpringBoneSimulator3D", "godot-secondary-motion")
+LABELS = ("Godot SpringBoneSimulator3D", "Afterflow")
 SPACING = 1.05                        # metres between the two characters
 YAW_DEG = -28.0                       # both characters turned toward camera left (3/4 front)
 
@@ -59,7 +59,7 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--frames")
     p.add_argument("--rig", default=os.path.join(repo, "bench", "character_rig.json"))
-    p.add_argument("--blend", default=os.environ.get("SM_CHARACTER_BLEND",
+    p.add_argument("--blend", default=os.environ.get("AF_CHARACTER_BLEND",
                                                      os.path.join(repo, "out", "character", "character.blend")))
     p.add_argument("--out", required=True)
     p.add_argument("--still", type=float)
@@ -554,11 +554,11 @@ def main():
     single = args.camera in ("single",) or (args.camera == "face" and args.test_pose == "rest" and False)
     insts = []
     if single:
-        insts.append(("secondary", src_arm, 0.0))
+        insts.append(("afterflow", src_arm, 0.0))
     else:
         coll_b, arm_b = duplicate_character(src, "Character_B")
         insts.append(("standard", src_arm, -SPACING / 2))
-        insts.append(("secondary", arm_b, SPACING / 2))
+        insts.append(("afterflow", arm_b, SPACING / 2))
     for key, arm, x in insts:
         arm.location = (x, 0.0, 0.0)
         arm.rotation_euler = (0, 0, math.radians(YAW_DEG))
@@ -576,7 +576,7 @@ def main():
     if args.test_pose:
         for key, arm, x in insts:
             if args.test_pose == "run":
-                inside = run_pose(arm, rig, push_out=(key == "secondary"))
+                inside = run_pose(arm, rig, push_out=(key == "afterflow"))
             else:
                 for pb in arm.pose.bones:
                     pb.matrix_basis = Matrix.Identity(4)
