@@ -1264,6 +1264,58 @@ TEST_CASE("cloth stage 0: one-sided contact keeps a particle on the side it came
 	CHECK(ok);
 }
 
+TEST_CASE("cloth stage 0: a sphere turning about its centre does not move the cloth lying on it") {
+	// A contact plane is made where a frame starts and carried through the frame's steps. Carried with
+	// the bone's whole turn, it swung through the cloth when the calf turned in a clip change (the knee
+	// sphere's plane 25 mm into the skirt at 9.55 s of the course, two frames stretched to 2-3); a turn
+	// about a sphere's centre moves none of its surface
+	System sys;
+	GroupSettings gs = Skirt::settings();
+	gs.kind = GroupKind::Sheet;
+	gs.tether_slack = -1.0f;
+	const int g = sys.add_group(gs);
+	sys.add_chain(g, 2);
+	sys.add_chain(g, 2);
+	ColliderDesc d;
+	d.shape = ColliderShape::Sphere;
+	d.radius_a = 0.05f;
+	const int ball = sys.add_collider(d);
+	sys.finalize();
+	const Vec3 rest[4] = { Vec3(0, 0, 0), Vec3(0, -0.1f, 0), Vec3(0.1f, 0, 0), Vec3(0.1f, -0.1f, 0) };
+	for (int i = 0; i < 4; i++) {
+		sys.params(i).radius = 0.01f;
+		sys.params(i).stiffness = 0.0f;
+		sys.bind_position(i) = rest[i];
+	}
+	sys.set_bind_valid(true);
+	sys.settings().gravity = Vec3();
+	const Quat down = Quat::from_axis_angle(Vec3(0, 0, 1), kPi);
+	float worst = 0.0f;
+	Vec3 last[2];
+	for (int f = 0; f <= 20; f++) {
+		sys.root_transform() = Xform();
+		for (int i = 0; i < 4; i++) {
+			sys.anim_position(i) = rest[i];
+		}
+		for (int b = 0; b < sys.bone_count(); b++) {
+			sys.anim_rotation(b) = down;
+		}
+		// the ball touches the cloth from behind (surface 1 cm behind it: the particle radius) and
+		// turns 90 degrees about X each frame
+		sys.collider_transform(ball) = Xform{ Quat::from_axis_angle(Vec3(1, 0, 0), 0.5f * kPi * float(f)), Vec3(0.05f, -0.1f, -0.06f) };
+		sys.advance(f == 0 ? 0.0f : 1.0f / 60.0f);
+		for (int k = 0; k < 2; k++) {
+			const Vec3 x = sys.output_position(k == 0 ? 1 : 3);
+			if (f > 0) {
+				worst = std::max(worst, length(x - last[k]));
+			}
+			last[k] = x;
+		}
+	}
+	MESSAGE("largest move of a free particle in a frame: ", worst * 1000.0f, " mm");
+	CHECK(worst < 0.002f);
+}
+
 TEST_CASE("cloth stage 0: a particle pinched between two shapes is carried with the limb") {
 	Skirt s;
 	s.build(false, true);
