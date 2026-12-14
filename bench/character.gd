@@ -78,6 +78,7 @@ func _init() -> void:
 			d["r"] = float(v["radius"])
 		volumes.append(d)
 	_posed.resize(skeleton.get_bone_count())
+	_load_clips()
 
 
 func volume(vname: String) -> Dictionary:
@@ -104,54 +105,131 @@ static func depth_in(w: Array, p: Vector3) -> float:
 	return r - p.distance_to(a + ab * t)
 
 
-## Poses the body. Keys (all optional, radians and metres):
-## phase (gait phase), amp (thigh swing), knee (largest knee bend), arm (arm swing), elbow,
-## lean (forward lean of the torso), twist (pelvis yaw swing), bob (pelvis rise and fall),
-## crouch (0..1), tuck (0..1, legs drawn up in the air), breath (0..1 idle breathing).
-func set_pose(p: Dictionary) -> void:
-	var ph: float = p.get("phase", 0.0)
-	var amp: float = p.get("amp", 0.0)
-	var knee: float = p.get("knee", 0.0)
-	var arm: float = p.get("arm", 0.0)
-	var elbow: float = p.get("elbow", 0.0)
-	var lean: float = p.get("lean", 0.0)
-	var twist: float = p.get("twist", 0.0)
-	var bob: float = p.get("bob", 0.0)
-	var crouch: float = p.get("crouch", 0.0)
-	var tuck: float = p.get("tuck", 0.0)
-	var breath: float = p.get("breath", 0.0)
+## Poses the body from motion clips (bench/ual_clips.json, retargeted): [param blend] is a list of
+## [clip name, time (s), weight]; the weights are normalised. Each body bone gets the weighted blend of
+## the clips' rotations (relative to the library's rest pose, in the figure frame), applied on top of
+## the figure's rest pose aligned to the library's for the limbs (the library rests in a T-pose).
+## [param lift] moves the pelvis (figure frame, metres) on top of the clips' own pelvis motion.
+func set_clip_pose(blend: Array, lift := Vector3.ZERO) -> void:
+	var total := 0.0
+	for e in blend:
+		total += float(e[2])
+	if total <= 0.0:
+		return
+	var deltas := {}
+	var pelvis := Vector3.ZERO
+	for e in blend:
+		var w := float(e[2]) / total
+		if w <= 0.0:
+			continue
+		var smp: Dictionary = _clip_sample(e[0], float(e[1]))
+		pelvis += (smp["pelvis_pos"] as Vector3) * w
+		for name in _ual_bones:
+			var q: Quaternion = smp[name]
+			if deltas.has(name):
+				var acc: Quaternion = deltas[name]
+				if acc.dot(q) < 0.0:
+					q = -q
+				deltas[name] = acc + q * w
+			else:
+				deltas[name] = q * w
 	var over := {}
-	var yaw := twist * sin(ph)
-	over[role["hips"]] = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, lean * 0.4 + 0.35 * crouch)
-	over[role["spine"]] = Basis(Vector3.UP, yaw * 0.5) * Basis(Vector3.RIGHT, lean * 0.7 + 0.45 * crouch)
-	over[role["chest"]] = Basis(Vector3.UP, -yaw * 0.6) * Basis(Vector3.RIGHT, lean + 0.5 * crouch + 0.02 * breath)
-	over[role["neck"]] = Basis(Vector3.RIGHT, lean * 0.6 + 0.3 * crouch)
-	over[role["head"]] = Basis(Vector3.RIGHT, lean * 0.2 + 0.1 * crouch)
-	for side in 2:
-		var q := ph + (0.0 if side == 0 else PI)
-		var s := "_l" if side == 0 else "_r"
-		var phi := amp * sin(q) + 1.25 * crouch + 0.9 * tuck
-		var kap := knee * maxf(0.0, cos(q)) + 2.3 * crouch + 1.6 * tuck
-		over[role["upleg" + s]] = Basis(Vector3.RIGHT, -phi)
-		over[role["leg" + s]] = Basis(Vector3.RIGHT, -phi + kap)
-		over[role["foot" + s]] = Basis(Vector3.RIGHT, -0.25 * phi + 0.2 * kap - 0.9 * crouch)
-		var psi := -arm * sin(q)   # arms swing against the leg of the same side
-		over[role["upperarm" + s]] = Basis(Vector3.RIGHT, -psi + 0.15 * crouch) * Basis(Vector3.FORWARD, (0.06 if side == 0 else -0.06) * tuck)
-		over[role["forearm" + s]] = Basis(Vector3.RIGHT, -psi - elbow + 0.15 * crouch)
-	# pelvis height: rise and fall twice per cycle, drop when crouching
+	for name in _ual_bones:
+		var b: int = _ual_to_bone[name]
+		var d: Quaternion = (deltas[name] as Quaternion).normalized()
+		over[b] = Basis(d) * (_align[b] as Basis) * rest_global[b].basis
 	var hips: int = role["hips"]
-	var drop := 0.36 * crouch + 0.06 * tuck
-	skeleton.set_bone_pose_position(hips, rest_local[hips].origin + Vector3(0, bob * cos(2.0 * ph) - drop, 0))
+	var hip_target := rest_global[hips].origin + pelvis * _pelvis_scale + lift
 	var n := skeleton.get_bone_count()
 	for b in n:
 		var pa := parents[b]
 		var pg := _posed[pa] if pa >= 0 else Transform3D()
-		var lp := Transform3D(rest_local[b].basis, skeleton.get_bone_pose_position(b) if b == hips else rest_local[b].origin)
-		var g := pg * lp
+		var g := pg * rest_local[b]
+		if b == hips:
+			g.origin = hip_target
+			skeleton.set_bone_pose_position(b, pg.affine_inverse() * hip_target)
 		if over.has(b):
-			g.basis = (over[b] as Basis) * rest_global[b].basis
+			g.basis = over[b]
 			skeleton.set_bone_pose_rotation(b, (pg.basis.inverse() * g.basis).get_rotation_quaternion())
 		_posed[b] = g
+
+
+var _clips := {}
+var _ual_bones: Array = []
+var _ual_to_bone := {}
+var _align := {}
+var _pelvis_scale := 1.0
+const CLIPS_PATH := "res://bench/ual_clips.json"
+## Limbs whose rest direction is aligned to the library's before the clip rotations are applied.
+const _ALIGNED := ["upperarm_l", "lowerarm_l", "hand_l", "upperarm_r", "lowerarm_r", "hand_r",
+	"thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r"]
+
+
+func _load_clips() -> void:
+	var d: Dictionary = JSON.parse_string(FileAccess.open(CLIPS_PATH, FileAccess.READ).get_as_text())
+	for name in d["rest"].keys():
+		var bone := skeleton.find_bone("head" if name == "Head" else name)
+		if bone < 0:
+			continue
+		_ual_bones.append(name)
+		_ual_to_bone[name] = bone
+		var a := Basis()
+		if name in _ALIGNED:
+			var u: Array = d["rest"][name]["dir"]
+			var ud := Vector3(u[0], u[1], u[2]).normalized()
+			var md := rest_global[bone].basis.y.normalized()
+			var ax := md.cross(ud)
+			if ax.length() > 1e-6:
+				a = Basis(ax.normalized(), md.angle_to(ud))
+		_align[bone] = a
+	var ph: Array = d["rest"]["pelvis"]["head"]
+	_pelvis_scale = rest_global[role["hips"]].origin.y / float(ph[1])
+	for c in d["clips"].keys():
+		var frames: Array = []
+		for f in d["clips"][c]["frames"]:
+			var rec := {}
+			for name in _ual_bones:
+				var q: Array = f[name]
+				rec[name] = Quaternion(q[0], q[1], q[2], q[3])
+			var pp: Array = f["pelvis_pos"]
+			rec["pelvis_pos"] = Vector3(pp[0], pp[1], pp[2])
+			frames.append(rec)
+		_clips[c] = {"length": float(d["clips"][c]["length"]), "frames": frames, "rate": float(d["rate"])}
+
+
+func clip_length(clip: String) -> float:
+	return _clips[clip]["length"]
+
+
+## Time in a gait loop where the left thigh is furthest forward (to blend loops in step).
+func loop_offset(clip: String) -> float:
+	var c: Dictionary = _clips[clip]
+	var best := -INF
+	var at := 0.0
+	var dir: Vector3 = rest_global[role["upleg_l"]].basis.y
+	dir = (_align[role["upleg_l"]] as Basis) * dir
+	for i in (c["frames"] as Array).size():
+		var q: Quaternion = c["frames"][i]["thigh_l"]
+		var z := (q * dir).z
+		if z > best:
+			best = z
+			at = i / float(c["rate"])
+	return at
+
+
+## One clip at time t (clamped; loops are wrapped by the caller), interpolated between samples.
+func _clip_sample(clip: String, t: float) -> Dictionary:
+	var c: Dictionary = _clips[clip]
+	var frames: Array = c["frames"]
+	var f := clampf(t, 0.0, c["length"]) * float(c["rate"])
+	var i := mini(int(f), frames.size() - 2)
+	var u := clampf(f - i, 0.0, 1.0)
+	var a: Dictionary = frames[i]
+	var b: Dictionary = frames[i + 1]
+	var out := {"pelvis_pos": (a["pelvis_pos"] as Vector3).lerp(b["pelvis_pos"], u)}
+	for name in _ual_bones:
+		out[name] = (a[name] as Quaternion).slerp(b[name], u)
+	return out
 
 
 ## Animated (rest) world positions of a chain: the bone heads carried by the posed parent, then the tip.

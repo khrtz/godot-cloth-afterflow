@@ -38,10 +38,12 @@ func _process(delta: float) -> void:
 			dt = grid - t
 	if _first:
 		dt = 0.0
+		course.setup(fig)
 	t += dt
 	fig.position = course.position(t)
 	fig.rotation = Vector3(0, course.heading(t), 0)
-	fig.set_pose(course.pose(t))
+	var pose: Dictionary = course.pose(t)
+	fig.set_clip_pose(pose["blend"], pose["lift"])
 	if feeder != null:
 		feeder.step(fig.global_position, maxf(dt, 1e-4), _first)
 	if probe != null:

@@ -1,37 +1,44 @@
 extends RefCounted
 ## The measuring course, as a pure function of time: the same motion at any frame rate. Speeds,
-## heading and gait blend are smooth functions of t; position and gait phase are their integrals,
-## tabulated once at 1 kHz and interpolated. Teleports and the camera cut are exact steps.
+## heading and clip weights are smooth functions of t; position and gait phase are their integrals,
+## tabulated once at 1 kHz and interpolated. Teleports and the camera cut are exact steps. The body
+## motion comes from Quaternius' Universal Animation Library (CC0) clips (bench/ual_clips.json),
+## blended and retargeted by bench/character.gd.
 ##
-##   0.0 - 1.5   idle (breathing)
-##   1.5 - 4.0   walk +Z, 1.3 m/s
+##   0.0 - 1.5   idle (Idle_Loop)
+##   1.5 - 4.0   walk +Z, 1.3 m/s (Walk_Loop)
 ##   4.0 - 4.3   turn 180 degrees in place
 ##   4.3 - 5.6   walk -Z
-##   5.6 - 7.6   run -Z, 3.6 m/s
+##   5.6 - 7.6   run -Z, 3.6 m/s (Sprint_Loop)
 ##   7.6 - 7.8   full stop from the run
 ##   7.8 - 9.0   idle
-##   9.0 - 9.9   jump (crouch, 0.45 s in the air, landing)
-##   9.9 - 10.6  idle
-##  10.6 - 12.0  crouch down, hold, stand up
-##  12.0 - 12.5  idle
-##  12.5         teleport 6 m along +X
-##  13.5         camera cut: teleport 3 m and turn 90 degrees in the same frame
-##  13.5 - 14.5  idle
+##   9.0 - 10.9  jump: crouch, 0.45 s in the air (Jump_Start, Jump_Loop), landing (Jump_Land)
+##  10.9 - 11.4  idle
+##  11.4 - 12.8  crouch down, hold, stand up (Crouch_Idle_Loop)
+##  12.8 - 13.2  idle
+##  13.2         teleport 6 m along +X
+##  14.2         camera cut: teleport 3 m and turn 90 degrees in the same frame
+##  14.2 - 15.2  idle
 
-const LENGTH := 14.5
+const LENGTH := 15.2
 const RATE := 1000.0
 const WALK_SPEED := 1.3
 const RUN_SPEED := 3.6
-const WALK_CADENCE := 0.95   # gait cycles per second
-const RUN_CADENCE := 1.45
-const JUMP_T0 := 9.2         # take-off
+const WALK := "Walk_Loop"
+const RUN := "Sprint_Loop"
+const JUMP_T0 := 9.3          # take-off
 const JUMP_AIR := 0.45
-const TELEPORT_T := 12.5
-const CUT_T := 13.5
+const CROUCH_T0 := 11.4
+const TELEPORT_T := 13.2
+const CUT_T := 14.2
 
 var _x := PackedFloat32Array()
 var _z := PackedFloat32Array()
 var _phase := PackedFloat32Array()
+var walk_len := 1.333
+var run_len := 0.667
+var walk_off := 0.0
+var run_off := 0.0
 
 
 static func smooth(e0: float, e1: float, t: float) -> float:
@@ -47,14 +54,13 @@ static func speed(t: float) -> float:
 	return WALK_SPEED * (walk1 + walk2) + RUN_SPEED * run
 
 
-## Blend weights of walking and running (for the gait shape).
 static func run_weight(t: float) -> float:
 	return smooth(5.6, 6.0, t) * (1.0 - smooth(7.6, 7.75, t))
 
 
 static func walk_weight(t: float) -> float:
 	var w := smooth(1.5, 1.7, t) * (1.0 - smooth(3.8, 4.0, t)) + smooth(4.3, 4.5, t) * (1.0 - smooth(5.6, 6.0, t))
-	w += 0.35 * smooth(4.0, 4.05, t) * (1.0 - smooth(4.25, 4.3, t))   # small steps while turning
+	w += 0.4 * smooth(4.0, 4.05, t) * (1.0 - smooth(4.25, 4.35, t))   # small steps while turning
 	return w
 
 
@@ -65,7 +71,20 @@ static func heading(t: float) -> float:
 	return y
 
 
+## Reads the gait loop lengths and phase offsets from the figure (call before sampling).
+func setup(fig) -> void:
+	walk_len = fig.clip_length(WALK)
+	run_len = fig.clip_length(RUN)
+	walk_off = fig.loop_offset(WALK)
+	run_off = fig.loop_offset(RUN)
+	_tabulate()
+
+
 func _init() -> void:
+	_tabulate()
+
+
+func _tabulate() -> void:
 	var n := int(LENGTH * RATE) + 2
 	_x.resize(n)
 	_z.resize(n)
@@ -83,8 +102,8 @@ func _init() -> void:
 		var y := PI * smooth(4.0, 4.3, t)
 		x += sin(y) * v * dt
 		z += cos(y) * v * dt
-		var cad := lerpf(WALK_CADENCE, RUN_CADENCE, run_weight(t))
-		ph += TAU * cad * dt
+		# one gait cycle per loop length, walking and running in step
+		ph += lerpf(1.0 / walk_len, 1.0 / run_len, run_weight(t)) * dt
 
 
 func _lookup(arr: PackedFloat32Array, t: float) -> float:
@@ -107,27 +126,39 @@ func position(t: float) -> Vector3:
 	return p
 
 
+## Clip blend for the figure: {"blend": [[clip, time, weight], ...], "lift": Vector3}.
 func pose(t: float) -> Dictionary:
 	var rw := run_weight(t)
 	var ww := walk_weight(t) * (1.0 - rw)
-	var crouch := smooth(10.6, 11.0, t) * (1.0 - smooth(11.6, 12.0, t))
-	# jump: crouch before take-off, tuck in the air, absorb on landing
-	crouch += 0.35 * smooth(9.0, 9.2, t) * (1.0 - smooth(9.2, 9.26, t))
-	crouch += 0.35 * smooth(JUMP_T0 + JUMP_AIR, JUMP_T0 + JUMP_AIR + 0.06, t) * (1.0 - smooth(9.75, 9.95, t))
-	var tuck := smooth(JUMP_T0, JUMP_T0 + 0.12, t) * (1.0 - smooth(JUMP_T0 + JUMP_AIR - 0.12, JUMP_T0 + JUMP_AIR, t))
-	return {
-		"phase": _lookup(_phase, t),
-		"amp": deg_to_rad(25.0) * ww + deg_to_rad(42.0) * rw,
-		"knee": deg_to_rad(35.0) * ww + deg_to_rad(85.0) * rw,
-		"arm": deg_to_rad(16.0) * ww + deg_to_rad(32.0) * rw,
-		"elbow": deg_to_rad(10.0) * ww + deg_to_rad(55.0) * rw,
-		"lean": deg_to_rad(12.0) * rw,
-		"twist": deg_to_rad(5.0) * (ww + rw),
-		"bob": 0.012 * ww + 0.03 * rw,
-		"crouch": crouch,
-		"tuck": tuck,
-		"breath": 0.5 + 0.5 * sin(TAU * 0.25 * t),
-	}
+	var cycle := _lookup(_phase, t)
+	var walk_t := fposmod(walk_off + cycle * walk_len, walk_len)
+	var run_t := fposmod(run_off + cycle * run_len, run_len)
+	# jump: crouch (the landing clip's lowest point), take-off and air, landing
+	var land := JUMP_T0 + JUMP_AIR
+	var prep := smooth(9.0, 9.25, t) * (1.0 - smooth(JUMP_T0 - 0.02, JUMP_T0 + 0.06, t))
+	var air := smooth(JUMP_T0 - 0.02, JUMP_T0 + 0.06, t) * (1.0 - smooth(land - 0.03, land, t))
+	var landing := smooth(land - 0.03, land, t) * (1.0 - smooth(10.6, 10.9, t))
+	var crouch := smooth(CROUCH_T0, CROUCH_T0 + 0.4, t) * (1.0 - smooth(CROUCH_T0 + 1.0, CROUCH_T0 + 1.4, t))
+	var busy := clampf(ww + rw + prep + air + landing + crouch, 0.0, 1.0)
+	var idle := 1.0 - busy
+	var blend: Array = [["Idle_Loop", fposmod(t, 2.5), idle]]
+	if ww > 0.0:
+		blend.append([WALK, walk_t, ww])
+	if rw > 0.0:
+		blend.append([RUN, run_t, rw])
+	if prep > 0.0:
+		blend.append(["Jump_Land", 0.17, prep])
+	if air > 0.0:
+		var a := t - JUMP_T0
+		if a < 0.25:
+			blend.append(["Jump_Start", 0.2 + a, air])
+		else:
+			blend.append(["Jump_Loop", a - 0.25, air])
+	if landing > 0.0:
+		blend.append(["Jump_Land", clampf(t - land, 0.0, 1.26), landing])
+	if crouch > 0.0:
+		blend.append(["Crouch_Idle_Loop", fposmod(t - CROUCH_T0, 2.9), crouch])
+	return {"blend": blend, "lift": Vector3.ZERO}
 
 
 static func label(t: float) -> String:
@@ -143,11 +174,11 @@ static func label(t: float) -> String:
 		return "run"
 	if t < 9.0:
 		return "stop"
-	if t < 9.9:
+	if t < 10.9:
 		return "jump"
-	if t < 10.6:
+	if t < CROUCH_T0:
 		return "idle"
-	if t < 12.0:
+	if t < 12.8:
 		return "crouch"
 	if t < TELEPORT_T:
 		return "idle"
