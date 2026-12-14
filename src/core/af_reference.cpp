@@ -288,22 +288,35 @@ void Reference::gather_candidates(int c, int r, const RefShape *shapes, const Re
 // The end of a segment of length len from o, at angle theta from u toward v, walks out along its circle
 // until it clears the shapes. The clearance changes by at most len per radian along the circle (a
 // distance changes no faster than the point moves), so a step of -clearance / len never passes the edge
-// of the region it is in: the walk stops at the first place outside, not beyond it.
+// of the region it is in: the walk stops at the first place outside, not beyond it. Where the circle
+// leaves the region at a grazing angle those steps shrink geometrically, so a step is never less than
+// s.min_step (a clear gap narrower than that may be stepped over); the first clear place is then found
+// by halving back toward the last place inside.
 float Reference::swing_out(const Vec3 &o, float len, const Vec3 &u, const Vec3 &v, float theta, int i, const RefShape *shapes, const ReferenceSettings &s) {
 	if (len <= 1e-6f || cand_count_[size_t(i)] == 0) {
 		return theta;
 	}
-	float th = theta;
+	auto at = [&](float th) { return o + (u * std::cos(th) + v * std::sin(th)) * len; };
+	float th = theta, inside = theta;
 	for (int k = 0; k < s.max_steps; k++) {
-		const Vec3 p = o + (u * std::cos(th) + v * std::sin(th)) * len;
-		const float d = clearance(p, i, shapes, s);
+		const float d = clearance(at(th), i, shapes, s);
 		if (d >= 0.0f) {
+			if (th > inside) {
+				// the edge is between inside (in) and th (out)
+				float lo = inside, hi = th;
+				while (hi - lo > s.angle_tolerance) {
+					const float mid = 0.5f * (lo + hi);
+					(clearance(at(mid), i, shapes, s) >= 0.0f ? hi : lo) = mid;
+				}
+				return hi;
+			}
 			return th;
 		}
 		if (th >= s.max_angle) {
 			break;
 		}
-		th = std::min(s.max_angle, th + (-d + 2e-5f) / len);
+		inside = th;
+		th = std::min(s.max_angle, th + std::max((-d + 2e-5f) / len, s.min_step));
 	}
 	stats_.unresolved++;
 	return th;

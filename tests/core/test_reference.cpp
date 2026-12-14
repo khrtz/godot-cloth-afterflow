@@ -404,14 +404,57 @@ static RunStats run_course(FigureReference &f, const Vec3 &shift, float until, b
 					at(m.clear_at, f.rows, b1), m.vert, m.hoop, at(m.hoop_at, f.rows, b2), m.diag, m.ref_move * 1000.0f, m.body_move * 1000.0f, at(m.move_at, f.rows, b3),
 					f.ref.stats().unresolved, f.ref.stats().hoop_over);
 		}
-		if (std::getenv("AF_REF_LIFTS") && std::fabs(t - float(std::atof(std::getenv("AF_REF_LIFTS")))) < 0.5f * dt) {
-			// exploring: every lifted segment of this frame, its clearance and its hoop to the next column
-			for (int c = 0; c < f.cols; c++) {
-				for (int j = 1; j < f.rows; j++) {
-					const float h = length(f.ref.position(c, j) - f.ref.position((c + 1) % f.cols, j)) / f.ref.hoop_rest(c, j);
-					if (f.ref.lift(c, j) > 0.01f || h > 1.02f) {
-						std::printf("L c%d r%d lift %.3f hoop %.3f pos %.3f %.3f %.3f\n", c, j, f.ref.lift(c, j), h, now_ref[size_t(c * f.rows + j)].x, now_ref[size_t(c * f.rows + j)].y, now_ref[size_t(c * f.rows + j)].z);
+		if (std::getenv("AF_REF_PROBE")) {
+			// exploring: AF_REF_PROBE="c t0 t1": column c's segments, frame by frame, along each one's circle from
+			// straight down (0) to straight up (pi) in 2 degree steps: '.' clear, a letter: the shape it is in
+			// (a = shape 0), '|' where it hangs, '*' where the reference put it
+			int pc = 0;
+			float t0 = 0.0f, t1 = 0.0f;
+			std::sscanf(std::getenv("AF_REF_PROBE"), "%d %f %f", &pc, &t0, &t1);
+			if (t >= t0 - 0.5f * dt && t <= t1 + 0.5f * dt) {
+				const Vec3 u = normalized(f.rs.gravity_dir, Vec3(0, -1, 0));
+				for (int pcol = pc < 0 ? 0 : pc; pcol <= (pc < 0 ? f.cols - 1 : pc); pcol++) for (int j = 1; j < f.rows; j++) {
+					const Vec3 o = f.ref.position(pcol, j - 1), d = f.ref.position(pcol, j) - o;
+					Vec3 v = d - u * dot(d, u);
+					v = length_sq(v) > 1e-10f ? normalized(v) : Vec3(1, 0, 0);
+					const float len = length(d), th = std::atan2(dot(d, v), dot(d, u)), rest = th - f.ref.lift(pcol, j);
+					char line[96];
+					for (int k = 0; k < 91; k++) {
+						const float an = kPi * float(k) / 90.0f;
+						const Vec3 p = o + (u * std::cos(an) + v * std::sin(an)) * len;
+						char ch = '.';
+						for (int q = 0; q < int(f.shapes.size()); q++) {
+							float rad = 0.0f;
+							const float dist = Reference::shape_distance(f.shapes[size_t(q)], p, rad);
+							if (dist - f.ref.margin(pcol, j, rad, f.rs) < 0.0f) {
+								ch = char('a' + q);
+							}
+						}
+						if (ch == '.') {
+							// the segment from o: any point inside a shape (raw, no margin)
+							for (int m = 1; m < 24 && ch == '.'; m++) {
+								const Vec3 pm = o + (p - o) * (float(m) / 24.0f);
+								for (const RefShape &sh : f.shapes) {
+									float rad = 0.0f;
+									if (Reference::shape_distance(sh, pm, rad) < 0.0f) {
+										ch = ':';
+									}
+								}
+							}
+						}
+						line[k] = ch;
 					}
+					line[91] = 0;
+					const int kr = int(std::lround(rest / kPi * 90.0f)), kt = int(std::lround(th / kPi * 90.0f));
+					if (kr >= 0 && kr < 91) line[kr] = '|';
+					if (kt >= 0 && kt < 91) line[kt] = '*';
+					float inside = 1e9f;
+					for (const RefShape &sh : f.shapes) {
+						float rad = 0.0f;
+						const float dist = Reference::shape_distance(sh, f.ref.position(pcol, j), rad);
+						inside = std::min(inside, dist - f.ref.margin(pcol, j, rad, f.rs));
+					}
+					std::printf("P %.3f c%d r%d th %6.1f rest %6.1f %s%s\n", t, pcol, j, th * 180.0f / kPi, rest * 180.0f / kPi, line, inside < 0.0f ? " IN" : "");
 				}
 			}
 		}

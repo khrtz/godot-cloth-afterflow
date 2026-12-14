@@ -43,7 +43,9 @@ struct ReferenceSettings {
 	float particle_radius = 0.015f;
 	float hoop_slack = 0.02f; // where the lattice has no measured opening: neighbours in a row may be this share over their rest distance
 	float max_angle = 3.14159265358979f; // furthest a segment turns out from the group's axis (rad)
-	int max_steps = 64; // steps of the outward search per segment
+	int max_steps = 256; // steps of the outward search per segment (a circle running just inside a shape takes many)
+	float min_step = 2e-3f; // the least step of the outward search (rad)
+	float angle_tolerance = 2e-5f; // the outward search's last step is halved down to this (rad)
 	// each segment starts its outward search from the way to its own hung rest place (below a shape the
 	// column heads back in to where it hangs) instead of from its hung rest angle
 	bool toward_rest_place = false;
