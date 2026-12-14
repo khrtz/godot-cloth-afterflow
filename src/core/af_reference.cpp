@@ -11,10 +11,12 @@ Vec3 perpendicular_part(const Vec3 &v, const Vec3 &axis) {
 	return v - axis * dot(v, axis);
 }
 
-// distance from p to the segment a-b, less the shape's largest radius (a bound below the true clearance)
-float rough_distance(const RefShape &sh, const Vec3 &p) {
+// whether p is within `reach` of the shape: of the segment a-b grown by the shape's largest radius (a
+// bound below the true clearance)
+bool rough_within(const RefShape &sh, const Vec3 &p, float reach) {
 	const float t = closest_t_on_segment(sh.a, sh.b, p);
-	return length(p - lerp(sh.a, sh.b, t)) - std::max(sh.ra, sh.rb);
+	const float r = reach + std::max(sh.ra, sh.rb);
+	return length_sq(p - lerp(sh.a, sh.b, t)) <= r * r;
 }
 
 } // namespace
@@ -52,6 +54,8 @@ void Reference::build(const std::vector<Vec3> &rest, const std::vector<int> &row
 	out_w_.assign(size_t(columns), Vec3());
 	col_first_.assign(size_t(columns), 0);
 	col_count_.assign(size_t(columns), 0);
+	path_.assign(size_t(n), 0.0f);
+	in_most_.assign(size_t(columns), 0.0f);
 	for (size_t i = 0; i < hoop_open.size() && i < size_t(n); i++) {
 		hoop_open_[i] = hoop_open[i];
 	}
@@ -74,6 +78,9 @@ void Reference::build(const std::vector<Vec3> &rest, const std::vector<int> &row
 			const Vec3 d = rest[i] - rest[size_t(index(c, r - 1))];
 			len_[i] = length(d);
 			theta_rest_[i] = std::atan2(dot(d, o), dot(d, axis_rest_));
+			path_[i] = path_[i - 1] + len_[i];
+			// every segment turns out from where it hangs, never in: it is at most len sin(min(rest, 0)) in
+			in_most_[size_t(c)] += len_[i] * std::max(0.0f, -std::sin(theta_rest_[i]));
 			const Vec3 from_root = rest[i] - rest[size_t(index(c, 0))];
 			down_rest_[i] = dot(from_root, axis_rest_);
 			out_rest_d_[i] = dot(from_root, o);
@@ -277,8 +284,8 @@ void Reference::gather_candidates(int c, int r, const RefShape *shapes, const Re
 	const Vec3 &o = x_[size_t(index(c, r - 1))];
 	const float reach = len_[i] + s.particle_radius + sag_c2_[i] / (8.0f * 0.02f);
 	cand_first_[i] = int(cand_.size());
-	for (int j = col_first_[size_t(c)]; j < col_first_[size_t(c)] + col_count_[size_t(c)]; j++) {
-		if (rough_distance(shapes[column_cand_[size_t(j)]], o) <= reach) {
+	for (int j = col_first_[size_t(c)]; j < col_first_[size_t(c)] + col_count_[size_t(c)] && column_from_[size_t(j)] <= r; j++) {
+		if (rough_within(shapes[column_cand_[size_t(j)]], o, reach)) {
 			cand_.push_back(column_cand_[size_t(j)]);
 		}
 	}
@@ -333,23 +340,57 @@ void Reference::update(const Xform &frame, const Vec3 *roots, const RefShape *sh
 	const Quat q = slerp(Quat(), rotation_between(a0, normalized(s.gravity_dir, Vec3(0.0f, -1.0f, 0.0f))), clampf(s.hang, 0.0f, 1.0f));
 	const Vec3 u = normalized(q.rotate(a0));
 	column_cand_.clear();
+	column_from_.clear();
 	cand_.clear();
 	for (int c = 0; c < columns; c++) {
 		out_w_[size_t(c)] = normalized(perpendicular_part(q.rotate(frame.rot.rotate(out_rest_[size_t(c)])), u), any_perpendicular(u));
 		x_[size_t(index(c, 0))] = roots[c];
 		theta_[size_t(index(c, 0))] = 0.0f;
-		// the shapes the column can reach at all: within its length and the largest margin of the root
+		// the broad phase: the shapes the column can reach at all. Its particles are all in its radial
+		// plane (the root, u and out_w), within its length of the root: a shape further from that plane than
+		// its largest radius and the largest margin, or further from the root than the length and the
+		// margin, is never met
 		float reach = 0.0f, sag = 0.0f;
 		for (int r = 1; r < rows_[size_t(c)]; r++) {
 			reach += len_[size_t(index(c, r))];
 			sag = std::max(sag, sag_c2_[size_t(index(c, r))]);
 		}
-		reach += s.particle_radius + sag / (8.0f * 0.02f);
-		col_first_[size_t(c)] = int(column_cand_.size());
+		const float m = s.particle_radius + sag / (8.0f * 0.02f);
+		reach += m;
+		// (and inward of the furthest in its particles can be, nor; each shape from the row that can first
+		// reach it: the path length to the row and the margin at least its distance from the root)
+		const Vec3 &v = out_w_[size_t(c)];
+		const Vec3 w = normalized(cross(u, v), any_perpendicular(u));
+		const int first = int(column_cand_.size());
+		col_first_[size_t(c)] = first;
 		for (int k = 0; k < shape_count; k++) {
-			if (rough_distance(shapes[k], roots[c]) <= reach) {
-				column_cand_.push_back(k);
+			const RefShape &sh = shapes[k];
+			const float rmax = std::max(sh.ra, sh.rb) + m;
+			const float da = dot(sh.a - roots[c], w), db = dot(sh.b - roots[c], w);
+			const float off = da * db <= 0.0f ? 0.0f : std::min(std::fabs(da), std::fabs(db));
+			if (off > rmax || std::max(dot(sh.a - roots[c], v), dot(sh.b - roots[c], v)) + rmax < -in_most_[size_t(c)]) {
+				continue;
 			}
+			const Vec3 near = lerp(sh.a, sh.b, closest_t_on_segment(sh.a, sh.b, roots[c]));
+			const float dr = length(near - roots[c]) - rmax;
+			if (dr > reach - m) {
+				continue;
+			}
+			int from = 1;
+			while (from < rows_[size_t(c)] - 1 && path_[size_t(index(c, from))] < dr) {
+				from++;
+			}
+			// ascending by the first row (few shapes: an insertion)
+			int j = int(column_cand_.size());
+			column_cand_.push_back(k);
+			column_from_.push_back(from);
+			while (j > first && column_from_[size_t(j - 1)] > from) {
+				column_cand_[size_t(j)] = column_cand_[size_t(j - 1)];
+				column_from_[size_t(j)] = column_from_[size_t(j - 1)];
+				j--;
+			}
+			column_cand_[size_t(j)] = k;
+			column_from_[size_t(j)] = from;
 		}
 		col_count_[size_t(c)] = int(column_cand_.size()) - col_first_[size_t(c)];
 	}

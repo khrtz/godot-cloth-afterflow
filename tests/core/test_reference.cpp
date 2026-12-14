@@ -729,6 +729,7 @@ TEST_CASE("reference: time per frame on the course (one thread)" * doctest::may_
 	const int reps = std::getenv("AF_REPS") ? std::atoi(std::getenv("AF_REPS")) : 20;
 	std::vector<float> us;
 	long steps = 0;
+	std::vector<float> frame_steps;
 	int frames = 0;
 	for (int fr = 0; fr <= n; fr++, frames++) {
 		const float t = fr / 60.0f;
@@ -740,6 +741,7 @@ TEST_CASE("reference: time per frame on the course (one thread)" * doctest::may_
 		const auto t1 = std::chrono::steady_clock::now();
 		us.push_back(float(std::chrono::duration<double, std::micro>(t1 - t0).count() / reps));
 		steps += f.ref.stats().steps;
+		frame_steps.push_back(float(f.ref.stats().steps));
 	}
 	std::vector<float> s = us;
 	std::sort(s.begin(), s.end());
@@ -750,7 +752,7 @@ TEST_CASE("reference: time per frame on the course (one thread)" * doctest::may_
 	mean /= double(us.size());
 	const float p99 = s[size_t(std::ceil(0.99 * s.size())) - 1];
 	MESSAGE("reference (", f.cols, " x ", f.rows, ", ", FigureReference::kDrivers, " shapes): mean ", mean, " us, median ", s[s.size() / 2], " us, p99 ", p99, " us, max ", s.back(),
-			" us; shape tests per frame ", double(steps) / double(frames));
+			" us; shape tests per frame ", double(steps) / double(frames), " (p99 ", [&] { std::vector<float> q = frame_steps; std::sort(q.begin(), q.end()); return q[size_t(std::ceil(0.99 * q.size())) - 1]; }(), ", max ", *std::max_element(frame_steps.begin(), frame_steps.end()), ")");
 	CHECK(p99 <= 40.0f);
 }
 

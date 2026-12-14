@@ -143,6 +143,9 @@ private:
 	std::vector<Vec3> x_, n_, out_w_;
 	std::vector<float> theta_;
 	std::vector<int> column_cand_, cand_; // this frame: per column / per particle, the shapes it may meet
+	std::vector<int> column_from_; // this frame, with column_cand_: the first row that can reach the shape (ascending per column)
+	std::vector<float> path_; // per particle: its path length from its column's root at rest
+	std::vector<float> in_most_; // per column: the furthest in (against out_w) any of its particles can be from its root
 	std::vector<int> col_first_, col_count_; // per column: its run in column_cand_
 	std::vector<int> cand_first_, cand_count_; // per particle: its run in cand_
 	ReferenceStats stats_;
