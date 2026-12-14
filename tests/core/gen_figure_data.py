@@ -15,7 +15,8 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 SKIRT_VOLUMES = ("thigh_l", "thigh_r", "shin_l", "shin_r", "knee_l", "knee_r", "hips")
 RADIAL = ("hips",)
 # the shapes the skirt's reference is built round (docs/DESIGN.md, 2: the legs, the hips, the waist and
-# the torso; src/core/af_reference.h)
+# the torso; src/core/af_reference.h): the rig's skirt_drivers (scripts/character/fit_drivers.py fitted
+# them into the skin), or without them these volumes
 SKIRT_DRIVERS = ("thigh_l", "thigh_r", "shin_l", "shin_r", "knee_l", "knee_r", "hips", "waist", "torso")
 JOINTS = ("pelvis", "thigh_l", "thigh_r", "calf_l", "calf_r")
 
@@ -79,18 +80,17 @@ def main():
     out.append("\tfloat a[3], b[3]; // rest, skeleton space (a sphere: its centre in a)")
     out.append("\tfloat ra, rb;")
     out.append("};")
-    for array, names in (("kSkirtVolumes", SKIRT_VOLUMES), ("kSkirtDrivers", SKIRT_DRIVERS)):
-        volume_array(out, rig, bones, array, names)
+    drivers = rig.get("skirt_drivers") or [v for v in rig["volumes"] if v["name"] in SKIRT_DRIVERS]
+    volume_array(out, [v for v in rig["volumes"] if v["name"] in SKIRT_VOLUMES], bones, "kSkirtVolumes")
+    volume_array(out, drivers, bones, "kSkirtDrivers")
     out.append("")
     out.append("} // namespace figuredata")
     open(os.path.join(HERE, "figure_data.h"), "w", newline="\n").write("\n".join(out) + "\n")
 
 
-def volume_array(out, rig, bones, array, names):
+def volume_array(out, volumes, bones, array):
     out.append("static const Volume %s[] = {" % array)
-    for v in rig["volumes"]:
-        if v["name"] not in names:
-            continue
+    for v in volumes:
         cols, o = basis(bones[v["bone"]])
         sphere = v["shape"] == "sphere"
         a = apply(cols, o, v["center"] if sphere else v["a"])

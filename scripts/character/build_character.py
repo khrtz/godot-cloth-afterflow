@@ -25,7 +25,9 @@ unpacked in its user data (``fetch_assets.py`` does both, without touching your 
 
 Options: ``--strands N`` (child strands, default 60000), ``--seed N``, ``--quick`` (skip the strands, for
 fast look checks), ``--fitted-volumes <rig.json>`` (keep the leg volumes ``fit_colliders.py`` refitted in an
-earlier rig: the chain joints are cleared of them).
+earlier rig: the chain joints are cleared of them), ``--skirt-drivers <rig.json>`` (the skirt reference's
+driver shapes ``fit_drivers.py`` fitted into the skin, its ``skirt_drivers``: the rig keeps them. The
+skirt is still cut round the solver's volumes of the driver names, which hold them in the standing pose).
 
 Axes
 ----
@@ -144,6 +146,7 @@ def parse_args():
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--quick", action="store_true")
     p.add_argument("--fitted-volumes", help="a rig JSON whose leg volumes (fit_colliders.py) replace the measured ones")
+    p.add_argument("--skirt-drivers", help="a rig JSON whose skirt_drivers (fit_drivers.py) are the reference's shapes")
     return p.parse_args(argv)
 
 
@@ -643,6 +646,7 @@ def measure_volumes(arm, bs):
 
 VOLUMES_WORLD = []
 VOLUMES = []                 # the volume definitions VOLUMES_WORLD was made from (same order)
+SKIRT_DRIVER_VOLUMES = []    # the skirt reference's driver shapes (volume definitions; docs/DESIGN.md 2)
 
 
 def volumes_world(arm, vols):
@@ -676,7 +680,8 @@ GROUP_VOLUMES = {
 }
 
 
-# the shapes the skirt's reference is built round (docs/DESIGN.md 2; tests/core/gen_figure_data.py SKIRT_DRIVERS)
+# the shapes the skirt's reference is built round (docs/DESIGN.md 2; tests/core/gen_figure_data.py SKIRT_DRIVERS):
+# these volumes, or the pieces fit_drivers.py fitted for them (named <volume>, <volume>.1, ...)
 SKIRT_DRIVERS = ("thigh_l", "thigh_r", "shin_l", "shin_r", "knee_l", "knee_r", "hips", "waist", "torso")
 STAND_CLIP = "Idle_Loop"     # the course's standing pose (tests/core/course.h, bench/course.gd)
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
@@ -1973,6 +1978,7 @@ def write_rig_json(path, arm, chains, volumes, source, info):
         "roles": roles,
         "chains": ch,
         "volumes": volumes,
+        "skirt_drivers": SKIRT_DRIVER_VOLUMES,
     }
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -2021,6 +2027,12 @@ def main():
         log(f"leg volumes from {args.fitted_volumes}")
     VOLUMES_WORLD[:] = volumes_world(arm, volumes)
     VOLUMES[:] = volumes
+    if args.skirt_drivers:
+        with open(args.skirt_drivers, encoding="utf-8") as f:
+            SKIRT_DRIVER_VOLUMES[:] = json.load(f)["skirt_drivers"]
+        log(f"skirt driver shapes from {args.skirt_drivers}")
+    else:
+        SKIRT_DRIVER_VOLUMES[:] = [v for v in volumes if v["name"] in SKIRT_DRIVERS]
 
     skirt_names, _, skirt = build_skirt(arm, bs, coll, info)
     cape_names, _, cape = build_cape(arm, bs, coll, info)
