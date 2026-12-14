@@ -252,6 +252,21 @@ void System::finalize() {
 	}
 	link_rest_.assign(links_.size(), 0.0f);
 	pinch_col_.assign(n, -1);
+	// the step rates of the groups (a cloth mesh may take more, shorter steps than the chains)
+	group_on_.assign(groups_.size(), 1);
+	tracks_.clear();
+	for (const Group &g : groups_) {
+		const int rate = std::max(1, g.settings.substeps);
+		if (std::none_of(tracks_.begin(), tracks_.end(), [rate](const Track &t) { return t.rate == rate; })) {
+			Track t;
+			t.rate = rate;
+			tracks_.push_back(t);
+		}
+	}
+	std::sort(tracks_.begin(), tracks_.end(), [](const Track &a, const Track &b) { return a.rate < b.rate; });
+	for (Track &t : tracks_) {
+		save_track(t);
+	}
 	pinch_local_.assign(n, Vec3());
 	side_mem_.assign(cloths_.empty() ? 0 : n * colliders_.size(), Vec3());
 	side_step_.assign(side_mem_.size(), -100);
@@ -284,6 +299,9 @@ void System::snap_to_animation() {
 	last_step_root_ = root_cur_;
 	prev_step_root_ = root_cur_;
 	accumulator_ = 0.0;
+	for (Track &tr : tracks_) {
+		save_track(tr);
+	}
 	if (!bind_valid_) {
 		for (Cloth &cl : cloths_) {
 			cl.set_rest(anim_cur_);
@@ -320,6 +338,25 @@ void System::set_bind_valid(bool p_valid) {
 		for (Cloth &cl : cloths_) {
 			cl.set_rest(bind_);
 		}
+	}
+}
+
+void System::save_track(Track &t) const {
+	t.steps = step_count_;
+	t.time = sim_time_;
+	t.last_root = last_step_root_;
+	t.collider_last.resize(colliders_.size());
+	for (size_t i = 0; i < colliders_.size(); i++) {
+		t.collider_last[i] = colliders_[i].last;
+	}
+}
+
+void System::load_track(const Track &t) {
+	step_count_ = t.steps;
+	sim_time_ = t.time;
+	last_step_root_ = t.last_root;
+	for (size_t i = 0; i < colliders_.size() && i < t.collider_last.size(); i++) {
+		colliders_[i].last = t.collider_last[i];
 	}
 }
 
@@ -370,6 +407,9 @@ void System::advance(float dt) {
 			g.backstop_prev = g.backstop_cur;
 		}
 		last_step_root_ = root_cur_;
+		for (Track &tr : tracks_) {
+			save_track(tr);
+		}
 		compute_output(0.0f, settings_.step);
 		return;
 	}
@@ -380,7 +420,7 @@ void System::advance(float dt) {
 		const ParticleParams &pp = params_[i];
 		seg_rest_[i] = particle_index_[i] == 0 ? 0.0f : length(anim_cur_[i] - anim_cur_[i - 1]);
 		cos_limit_[i] = pp.angle_limit > 0.0f ? std::cos(pp.angle_limit) : 2.0f;
-		damp_[i] = std::exp(-pp.drag * float(h));
+		damp_[i] = std::exp(-pp.drag * float(h) / float(std::max(1, groups_[chains_[particle_chain_[i]].group].settings.substeps)));
 		shape_k_[i] = (kTau * pp.stiffness) * (kTau * pp.stiffness);
 	}
 	for (size_t i = 0; i < links_.size(); i++) {
@@ -405,12 +445,32 @@ void System::advance(float dt) {
 			c.prev_l = ip * c.prev;
 			c.cur_l = ic * c.cur;
 		}
-		float s_prev = 0.0f;
-		for (int k = 1; k <= n; k++) {
-			const double t_end = -before + k * h; // relative to the previous frame
-			const float s = float(std::min(1.0, std::max(0.0, t_end / dt)));
-			substep(s_prev, s, float(h));
-			s_prev = s;
+		if (tracks_.empty() || (tracks_.size() == 1 && tracks_[0].rate == 1)) {
+			float s_prev = 0.0f;
+			for (int k = 1; k <= n; k++) {
+				const double t_end = -before + k * h; // relative to the previous frame
+				const float s = float(std::min(1.0, std::max(0.0, t_end / dt)));
+				substep(s_prev, s, float(h));
+				s_prev = s;
+			}
+		} else {
+			// groups stepped at different rates: each step, the groups of each rate in turn take
+			// `rate` steps of h / rate, the others held where they are
+			for (int k = 1; k <= n; k++) {
+				for (Track &tr : tracks_) {
+					load_track(tr);
+					for (size_t gi = 0; gi < groups_.size(); gi++) {
+						group_on_[gi] = std::max(1, groups_[gi].settings.substeps) == tr.rate ? 1 : 0;
+					}
+					for (int j = 1; j <= tr.rate; j++) {
+						const double t_end = -before + (k - 1) * h + j * h / tr.rate;
+						const float s = float(std::min(1.0, std::max(0.0, t_end / dt)));
+						substep(0.0f, s, float(h / tr.rate));
+					}
+					save_track(tr);
+				}
+			}
+			std::fill(group_on_.begin(), group_on_.end(), uint8_t(1));
 		}
 		accumulator_ -= n * h;
 		if (accumulator_ < 0.0) {
@@ -520,7 +580,11 @@ void System::apply_inertia(const Xform &c0, const Xform &c1, float h) {
 	const Quat dq = normalized(c1.rot * c0.rot.inverse());
 	const float theta = dq.angle();
 	const Vec3 axis = dq.axis();
-	for (const Group &g : groups_) {
+	for (int gi = 0; gi < int(groups_.size()); gi++) {
+		const Group &g = groups_[size_t(gi)];
+		if (!group_on_[size_t(gi)]) {
+			continue;
+		}
 		const GroupSettings &s = g.settings;
 		// the part of the root motion the particles feel (world space), capped by speed
 		Vec3 felt = dp * (1.0f - clampf(s.follow_move, 0.0f, 1.0f));
@@ -576,6 +640,9 @@ static Vec3 wind_at(const WindState &w, const Vec3 &x, double t) {
 void System::predict(float h) {
 	const size_t n = x_.size();
 	for (size_t i = 0; i < n; i++) {
+		if (!particle_on(i)) {
+			continue;
+		}
 		x_prev_[i] = x_[i];
 		contact_push_[i] = 0.0f;
 		point_contact_[i] = 0;
@@ -611,13 +678,13 @@ static constexpr float kLiftedLimit = 2.0944f; // 120 degrees
 // Chain segments, root to tip (Gauss-Seidel): the length (stretch_compliance, near rigid) and a hard
 // upper limit.
 void System::solve_stretch() {
-	const float inv_h2 = 1.0f / (settings_.step * settings_.step);
 	for (const Chain &c : chains_) {
 		const GroupSettings &gs = groups_[c.group].settings;
-		if (groups_[c.group].cloth >= 0) {
+		if (groups_[c.group].cloth >= 0 || !group_on_[size_t(c.group)]) {
 			continue;
 		}
-		const float alpha = gs.stretch_compliance * inv_h2;
+		const float hg = settings_.step / float(std::max(1, gs.substeps));
+		const float alpha = gs.stretch_compliance / (hg * hg);
 		float from_root = 0.0f;
 		for (int j = 1; j < c.count; j++) {
 			const int a = c.first_particle + j - 1;
@@ -671,6 +738,9 @@ void System::solve_soft(float h) {
 	// on both ends so the spring is conservative. A target turned with the parent's present direction
 	// instead pushes the child without a reaction (a follower force) and makes a chain flutter.
 	for (const Chain &c : chains_) {
+		if (!group_on_[size_t(c.group)]) {
+			continue;
+		}
 		for (int j = 1; j < c.count; j++) {
 			const int p = c.first_particle + j;
 			const int pa = p - 1;
@@ -856,7 +926,7 @@ void System::solve_links(float h) {
 	for (int pass = 0; pass < kLinkPasses; pass++)
 	for (size_t li = 0; li < links_.size(); li++) {
 		const Link &l = links_[li];
-		if (groups_[l.group].cloth >= 0) {
+		if (groups_[l.group].cloth >= 0 || !group_on_[size_t(l.group)]) {
 			continue;
 		}
 		const GroupSettings &gs = groups_[l.group].settings;
@@ -890,6 +960,9 @@ void System::solve_links(float h) {
 
 void System::solve_tether_backstop() {
 	for (const Chain &c : chains_) {
+		if (!group_on_[size_t(c.group)]) {
+			continue;
+		}
 		const Group &g = groups_[c.group];
 		const Vec3 bo = g.axis_o;
 		const Vec3 bu = g.axis_u;
@@ -1127,7 +1200,7 @@ void System::carry_pinched() {
 	}
 	for (size_t i = 0; i < x_.size(); i++) {
 		const int ci = pinch_col_[i];
-		if (ci < 0) {
+		if (ci < 0 || !particle_on(i)) {
 			continue;
 		}
 		x_[i] = colliders_[size_t(ci)].step1 * pinch_local_[i];
@@ -1142,8 +1215,9 @@ void System::update_pinched() {
 	constexpr float kMargin = -0.002f;
 	constexpr float kHold = -0.002f;
 	constexpr float kOpposed = -0.3f; // normals at least this far apart
-	for (const Group &g : groups_) {
-		if (g.cloth < 0) {
+	for (size_t gi = 0; gi < groups_.size(); gi++) {
+		const Group &g = groups_[gi];
+		if (g.cloth < 0 || !group_on_[gi]) {
 			continue;
 		}
 		for (int k = 0; k < g.chain_count; k++) {
@@ -1510,12 +1584,14 @@ void System::solve_collisions(bool record) {
 	edge_pushed_ = false;
 	std::fill(chain_edge_pushed_.begin(), chain_edge_pushed_.end(), uint8_t(0));
 	for (int gi = 0; gi < int(groups_.size()); gi++) {
-		collide_group(gi, false, record);
+		if (group_on_[size_t(gi)]) {
+			collide_group(gi, false, record);
+		}
 	}
 	// the points again when an edge moved them, so a pushed edge cannot leave a point inside
 	if (edge_pushed_) {
 		for (int gi = 0; gi < int(groups_.size()); gi++) {
-			if (groups_[gi].settings.edge_collision) {
+			if (groups_[gi].settings.edge_collision && group_on_[size_t(gi)]) {
 				collide_group(gi, true, false);
 			}
 		}
@@ -1534,7 +1610,7 @@ void System::collide_layers() {
 	for (int gi = 0; gi < int(groups_.size()); gi++) {
 		const Group &g = groups_[gi];
 		const uint32_t mask = g.settings.outside_groups;
-		if (mask == 0) {
+		if (mask == 0 || !group_on_[size_t(gi)]) {
 			continue;
 		}
 		for (int hi = 0; hi < int(groups_.size()) && hi < 32; hi++) {
@@ -1627,7 +1703,7 @@ void System::solve_self_collisions() {
 	float rmax = 0.0f;
 	for (size_t i = 0; i < x_.size(); i++) {
 		const GroupSettings &gs = groups_[chains_[particle_chain_[i]].group].settings;
-		if (particle_index_[i] > 0 && (gs.self_collision || gs.mutual_layer != 0)) {
+		if (particle_index_[i] > 0 && (gs.self_collision || gs.mutual_layer != 0) && particle_on(i)) {
 			idx.push_back(int(i));
 			rmax = std::max(rmax, params_[i].radius);
 		}
@@ -1707,6 +1783,9 @@ void System::solve_self_collisions() {
 void System::update_velocities(float h) {
 	const float inv_h = 1.0f / h;
 	for (size_t i = 0; i < x_.size(); i++) {
+		if (!particle_on(i)) {
+			continue;
+		}
 		if (w_[i] <= 0.0f) {
 			v_[i] = Vec3();
 			continue;
@@ -1827,8 +1906,9 @@ void System::compute_output(float extra_time, float last_h) {
 }
 
 void System::solve_cloths(float h) {
-	for (const Group &g : groups_) {
-		if (g.cloth < 0) {
+	for (size_t gi = 0; gi < groups_.size(); gi++) {
+		const Group &g = groups_[gi];
+		if (g.cloth < 0 || !group_on_[gi]) {
 			continue;
 		}
 		const GroupSettings &gs = g.settings;

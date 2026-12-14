@@ -129,6 +129,7 @@ public:
 	// the particles, so the mesh skinned to them shows stretch); for skirts
 	bool cloth_mesh = false;
 	int cloth_passes = 2; // cloth mesh: passes over the triangle edges per step
+	int substeps = 1; // steps of this group per solver step (a cloth mesh: 2, the chains keep 1)
 	bool link_diagonal = true;
 	bool edge_collision = true;
 	bool self_collision = false;
@@ -179,6 +180,8 @@ public:
 	bool get_cloth_mesh() const { return cloth_mesh; }
 	void set_cloth_passes(int p_v) { cloth_passes = p_v < 1 ? 1 : p_v; emit_changed(); }
 	int get_cloth_passes() const { return cloth_passes; }
+	void set_substeps(int p_v) { substeps = p_v < 1 ? 1 : (p_v > 8 ? 8 : p_v); emit_changed(); }
+	int get_substeps() const { return substeps; }
 	void set_collision_subdivisions(int p_v) { collision_subdivisions = p_v < 1 ? 1 : p_v; bump(); }
 	int get_collision_subdivisions() const { return collision_subdivisions; }
 	void set_outside_of(const PackedStringArray &p_v) { outside_of = p_v; bump(); }

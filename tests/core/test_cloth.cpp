@@ -61,10 +61,13 @@ struct Skirt {
 
 	void build(bool with_torso, bool with_legs, GroupSettings gs = settings()) {
 		sys.clear();
-		// 480 Hz (8 steps a frame at 60 fps): at 240 Hz the legs of a run left the hem inside a thigh
-		// by up to 20 mm for a frame
-		sys.settings().step = 1.0f / (std::getenv("AF_STEP_HZ") ? float(std::atof(std::getenv("AF_STEP_HZ"))) : 480.0f);
-		sys.settings().max_substeps = 10;
+		// the cloth at 480 Hz (two steps per 240 Hz system step): at 240 Hz the legs of a run left the
+		// hem inside a thigh by up to 20 mm for a frame
+		if (std::getenv("AF_STEP_HZ")) {
+			sys.settings().step = 1.0f / float(std::atof(std::getenv("AF_STEP_HZ")));
+			sys.settings().max_substeps = 10;
+		}
+		gs.substeps = std::getenv("AF_CLOTH_SUBSTEPS") ? std::atoi(std::getenv("AF_CLOTH_SUBSTEPS")) : 2;
 		gs.backstop_enabled = backstop >= 0.0f;
 		group = sys.add_group(gs);
 		rest.clear();
@@ -476,6 +479,69 @@ TEST_CASE("cloth stage 0: a particle pinched between two shapes is carried with 
 	}
 	CHECK(finite);
 	CHECK(s.waist_dev() < 1e-4f);
+}
+
+TEST_CASE("cloth stage 0: a cloth stepped at twice the rate leaves the chains of other groups as they were") {
+	// a hanging chain of 6 bones, with and without a skirt (two steps per system step) in the same
+	// system: the chain's particles must come out bit-identical
+	auto run = [](bool with_skirt, std::vector<Vec3> &out) {
+		Skirt s;
+		if (with_skirt) {
+			s.build(false, false);
+		} else {
+			s.sys.clear();
+		}
+		System &sys = s.sys;
+		// rebuild with the chain group added (finalize again)
+		sys.clear();
+		GroupSettings cg;
+		const int chain_group = sys.add_group(cg);
+		sys.add_chain(chain_group, 6);
+		int skirt_group = -1;
+		if (with_skirt) {
+			GroupSettings gs = Skirt::settings();
+			gs.substeps = 2;
+			skirt_group = sys.add_group(gs);
+			for (int c = 0; c < s.cols; c++) {
+				sys.add_chain(skirt_group, s.rows);
+			}
+		}
+		sys.finalize();
+		for (int i = 0; i < sys.particle_count(); i++) {
+			sys.params(i).radius = 0.015f;
+			sys.params(i).stiffness = 1.0f;
+		}
+		const float dt = 1.0f / 60.0f;
+		for (int f = 0; f < 120; f++) {
+			const Xform root = yaw_at(Vec3(0.02f * f, 1.0f, 0.0f), 0.05f * f);
+			sys.root_transform() = root;
+			for (int j = 0; j < 7; j++) {
+				sys.anim_position(j) = root * Vec3(0.3f, -0.08f * j, 0.0f);
+			}
+			for (int b = 0; b < 6; b++) {
+				sys.anim_rotation(b) = root.rot;
+			}
+			if (with_skirt) {
+				for (int c = 0; c < s.cols; c++) {
+					for (int r = 0; r < s.rows; r++) {
+						sys.anim_position(7 + c * s.rows + r) = root * s.rest[size_t(c * s.rows + r)];
+					}
+				}
+				for (int b = 6; b < sys.bone_count(); b++) {
+					sys.anim_rotation(b) = root.rot;
+				}
+			}
+			sys.advance(f == 0 ? 0.0f : dt);
+		}
+		out.clear();
+		for (int j = 0; j < 7; j++) {
+			out.push_back(sys.output_position(j));
+		}
+	};
+	std::vector<Vec3> a, b;
+	run(false, a);
+	run(true, b);
+	CHECK(std::memcmp(a.data(), b.data(), a.size() * sizeof(Vec3)) == 0);
 }
 
 TEST_CASE("cloth stage 0: same inputs give bit-identical results") {

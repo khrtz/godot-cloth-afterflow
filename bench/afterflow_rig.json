@@ -23,7 +23,7 @@
     "thigh_l",
     "thigh_r"
    ],
-   "sync_strength": 0.0,
+   "sync_strength": 1.0,
    "sync_spread_degrees": 110,
    "profile": {
     "stiffness": 1.5,
@@ -41,11 +41,11 @@
     "gravity_scale": 1.0,
     "radius": 0.015,
     "angle_limit_degrees": 0,
-    "tether": 0.0,
+    "tether": 0.22,
     "tether_curve": [
      [
       0,
-      1.0
+      0.15
      ],
      [
       1,
@@ -68,7 +68,8 @@
     "shear_range": 0.0,
     "top_length": 0.0,
     "top_max_stretch": 0.1
-   }
+   },
+   "substeps": 2
   },
   {
    "name": "hair",

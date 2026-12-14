@@ -189,6 +189,8 @@ void AFGroup::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_cloth_mesh"), &AFGroup::get_cloth_mesh);
 	ClassDB::bind_method(D_METHOD("set_cloth_passes", "value"), &AFGroup::set_cloth_passes);
 	ClassDB::bind_method(D_METHOD("get_cloth_passes"), &AFGroup::get_cloth_passes);
+	ClassDB::bind_method(D_METHOD("set_substeps", "value"), &AFGroup::set_substeps);
+	ClassDB::bind_method(D_METHOD("get_substeps"), &AFGroup::get_substeps);
 	ClassDB::bind_method(D_METHOD("set_collision_subdivisions", "value"), &AFGroup::set_collision_subdivisions);
 	ClassDB::bind_method(D_METHOD("get_collision_subdivisions"), &AFGroup::get_collision_subdivisions);
 	ClassDB::bind_method(D_METHOD("set_outside_of", "value"), &AFGroup::set_outside_of);
@@ -222,6 +224,7 @@ void AFGroup::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "collision_subdivisions", PROPERTY_HINT_RANGE, "1,4,1"), "set_collision_subdivisions", "get_collision_subdivisions");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "cloth_mesh"), "set_cloth_mesh", "get_cloth_mesh");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "cloth_passes", PROPERTY_HINT_RANGE, "1,16,1"), "set_cloth_passes", "get_cloth_passes");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "substeps", PROPERTY_HINT_RANGE, "1,8,1"), "set_substeps", "get_substeps");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "link_diagonal"), "set_link_diagonal", "get_link_diagonal");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "edge_collision"), "set_edge_collision", "get_edge_collision");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "self_collision"), "set_self_collision", "get_self_collision");
@@ -260,6 +263,9 @@ Dictionary AFGroup::to_dict() const {
 	}
 	if (collision_subdivisions > 1) {
 		d["collision_subdivisions"] = collision_subdivisions;
+	}
+	if (substeps > 1) {
+		d["substeps"] = substeps;
 	}
 	if (cloth_mesh) {
 		d["cloth_mesh"] = true;
@@ -307,6 +313,7 @@ void AFGroup::from_dict(const Dictionary &p_dict) {
 	collision_subdivisions = std::max(1, int(int64_t(p_dict.get("collision_subdivisions", int64_t(collision_subdivisions)))));
 	cloth_mesh = p_dict.get("cloth_mesh", cloth_mesh);
 	cloth_passes = std::max(1, int(int64_t(p_dict.get("cloth_passes", int64_t(cloth_passes)))));
+	substeps = std::clamp(int(int64_t(p_dict.get("substeps", int64_t(substeps)))), 1, 8);
 	link_diagonal = p_dict.get("link_diagonal", link_diagonal);
 	edge_collision = p_dict.get("edge_collision", edge_collision);
 	self_collision = p_dict.get("self_collision", self_collision);

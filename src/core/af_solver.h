@@ -82,6 +82,9 @@ struct GroupSettings {
 	float compress_compliance = 1e-4f;
 	float tether_slack = 0.1f;
 	int cloth_passes = 2;
+	// steps of this group per system step (shorter steps for a cloth mesh without making the chains
+	// pay for them); 1 = the system's step
+	int substeps = 1;
 	float hoop_stretch = 0.0f; // cloth mesh: across the rows, free up to this fraction (pleats opening)
 	float shear_range = 0.0f; // cloth mesh: diagonals free within this fraction, soft beyond
 	// inertia (fraction of the root motion that the particles simply follow)
@@ -355,6 +358,19 @@ private:
 	double accumulator_ = 0.0;
 	double sim_time_ = 0.0;
 	int step_count_ = 0;
+	// groups stepped at their own rates: the step state of each rate, and the groups in the current one
+	struct Track {
+		int rate = 1;
+		int steps = 0;
+		double time = 0.0;
+		Xform last_root;
+		std::vector<Xform> collider_last;
+	};
+	std::vector<Track> tracks_;
+	std::vector<uint8_t> group_on_;
+	bool particle_on(size_t i) const { return group_on_[size_t(chains_[size_t(particle_chain_[i])].group)] != 0; }
+	void save_track(Track &t) const;
+	void load_track(const Track &t);
 	// cloth meshes: the side of each round collider a particle was last seen outside on (per particle and
 	// collider) and the step it was seen; a particle found inside leaves on that side
 	std::vector<Vec3> side_mem_;

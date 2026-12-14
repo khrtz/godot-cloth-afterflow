@@ -59,6 +59,11 @@ func _initialize() -> void:
 			"--jitter":
 				i += 1
 				opts["jitter"] = float(a[i])
+			"--idle":
+				i += 1
+				opts["idle"] = float(a[i])
+			"--still":
+				opts["still"] = true
 			"--no-links":
 				opts["no_links"] = true
 			"--no-edges":
@@ -108,6 +113,8 @@ func _make_figure(k: int, measured: bool) -> void:
 	watches.append([sw0, sw1])
 	var drv = Driver.new()
 	drv.fig = fig
+	drv.idle_only = opts.get("idle", 0.0)
+	drv.still = opts.get("still", false)
 	drv.feeder = feeder
 	if opts.has("manual"):
 		drv.manual = true
