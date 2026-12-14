@@ -41,6 +41,7 @@ struct Skirt {
 	float thigh_top = 0.15f, leg_len = 0.25f, leg_radius = 0.10f; // the thigh's capsule: from, length
 	float shin_top = 0.03f, shin_len = 0.37f, shin_radius = 0.08f;
 	float knee_radius = 0.094f; // a sphere on the knee joint (0 = none)
+	float grow = 0.0f; // added to the radii of the shapes (m): a perturbation (the depths are measured without it)
 	mutable int wrap_at = -1;
 	mutable float wrap_r = 0.0f;
 	mutable int depth_at = -1, depth_col = -1;
@@ -92,7 +93,7 @@ struct Skirt {
 			ColliderDesc d;
 			d.shape = ColliderShape::Capsule;
 			d.cloth_side = ClothSide::Radial;
-			d.radius_a = d.radius_b = with_legs ? 0.10f : 0.12f;
+			d.radius_a = d.radius_b = (with_legs ? 0.10f : 0.12f) + grow;
 			d.half_height = with_legs ? 0.05f : 0.2f;
 			torso = sys.add_collider(d);
 		}
@@ -100,17 +101,17 @@ struct Skirt {
 			ColliderDesc d;
 			d.shape = ColliderShape::Capsule;
 			d.cloth_side = ClothSide::Root;
-			d.radius_a = d.radius_b = leg_radius;
+			d.radius_a = d.radius_b = leg_radius + grow;
 			d.half_height = leg_len * 0.5f;
 			leg_l = sys.add_collider(d);
 			leg_r = sys.add_collider(d);
-			d.radius_a = d.radius_b = shin_radius;
+			d.radius_a = d.radius_b = shin_radius + grow;
 			d.half_height = shin_len * 0.5f;
 			shin_l = sys.add_collider(d);
 			shin_r = sys.add_collider(d);
 			if (knee_radius > 0.0f) {
 				d.shape = ColliderShape::Sphere;
-				d.radius_a = d.radius_b = knee_radius;
+				d.radius_a = d.radius_b = knee_radius + grow;
 				knee_l = sys.add_collider(d);
 				knee_r = sys.add_collider(d);
 			}
@@ -215,10 +216,16 @@ struct Skirt {
 	int p(int c, int r) const { return c * rows + r; }
 
 	// largest edge length / rest length of the lattice (shown pose)
+	mutable int stretch_a = -1, stretch_b = -1;
 	float stretch() const {
 		float worst = 0.0f;
 		for (const Cloth::Edge &e : sys.cloth(group)->edges()) {
-			worst = std::max(worst, length(sys.output_position(e.a) - sys.output_position(e.b)) / e.rest);
+			const float r = length(sys.output_position(e.a) - sys.output_position(e.b)) / e.rest;
+			if (r > worst) {
+				worst = r;
+				stretch_a = e.a;
+				stretch_b = e.b;
+			}
 		}
 		return worst;
 	}
@@ -484,7 +491,7 @@ struct ClipResult {
 
 // The figure standing, then running the clip at v m/s (blended in over 0.4 s), then stopping (blended
 // out over 0.25 s). The root of the skirt is the waist: the pelvis turns it about the pelvis joint.
-static ClipResult run_clip(Skirt &s, const char *name, float v, float seconds) {
+static ClipResult run_clip(Skirt &s, const char *name, float v, float seconds, const Vec3 &shift = Vec3()) {
 	const clipdata::Clip *clip = clipdata::find(name);
 	ClipResult res;
 	if (clip == nullptr) {
@@ -492,7 +499,7 @@ static ClipResult run_clip(Skirt &s, const char *name, float v, float seconds) {
 	}
 	const float dt = 1.0f / 60.0f;
 	const Vec3 pivot(0.0f, s.hip_y + 0.02f, 0.0f);
-	Vec3 pos(0.0f, 1.0f, 0.0f);
+	Vec3 pos = Vec3(0.0f, 1.0f, 0.0f) + shift;
 	const int n = int(seconds * 60.0f);
 	const int stop = n * 3 / 4;
 	const bool trace = std::getenv("AF_TEST_VERBOSE") != nullptr;
@@ -514,8 +521,8 @@ static ClipResult run_clip(Skirt &s, const char *name, float v, float seconds) {
 		res.ref = std::max(res.ref, s.ref_depth());
 		res.wrap = std::max(res.wrap, s.wrap(root));
 		res.waist = std::max(res.waist, s.waist_dev());
-		if (trace && (f % 6 == 0 || d > 0.0f || s.wrap(root) > 1.4f)) {
-			std::printf("t %.2f stretch %.2f depth %5.1f mm (c%d r%d col %d) ref %5.1f mm wrap %5.1f deg at c%d r%d rad %.3f\n", t, s.stretch(), d * 1000.0f,
+		if (trace && (f % 6 == 0 || std::getenv("AF_ALLFRAMES") || d > 0.0f || s.wrap(root) > 1.4f)) {
+			std::printf("t %.2f stretch %.2f (c%d r%d - c%d r%d) depth %5.1f mm (c%d r%d col %d) ref %5.1f mm wrap %5.1f deg at c%d r%d rad %.3f\n", t, s.stretch(), s.stretch_a / s.rows, s.stretch_a % s.rows, s.stretch_b / s.rows, s.stretch_b % s.rows, d * 1000.0f,
 					s.depth_at / s.rows, s.depth_at % s.rows, s.depth_col, s.ref_depth() * 1000.0f, s.wrap(root) * 57.3f, s.wrap_at / s.rows, s.wrap_at % s.rows, s.wrap_r);
 		}
 	}
@@ -1201,19 +1208,39 @@ TEST_CASE("cloth stage 3: the course's run, stop and jump on the measuring figur
 }
 
 TEST_CASE("cloth stage 0: the course's sprint and jog clips") {
+	// judged on the worst of the perturbations of stage 3 (one run of a chaotic system says little: the
+	// sprint swung between 1.2 and 1.31 with the last bits of the input)
 	const float maxd = std::getenv("AF_MAXD") ? float(std::atof(std::getenv("AF_MAXD"))) : 0.22f;
 	for (const char *name : { "Jog_Fwd_Loop", "Sprint_Loop" }) {
-		Skirt s;
-		s.sync = std::getenv("AF_SYNC") ? float(std::atof(std::getenv("AF_SYNC"))) : 1.0f;
-		s.max_distance = maxd;
-		s.build(true, true);
-		const ClipResult r = run_clip(s, name, name[0] == 'S' ? 3.6f : 2.5f, 5.0f);
-		MESSAGE(name, ": stretch p99 ", p99(r.stretch), " depth ", r.depth * 1000.0f, " mm reference in the legs ", r.ref * 1000.0f, " mm wrap ", r.wrap * 57.3f, " deg");
+		ClipResult worst;
+		float worst_p99 = 0.0f;
+		std::string runs;
+		const int only = std::getenv("AF_ONLY") ? std::atoi(std::getenv("AF_ONLY")) : -1; // exploring: one of them
+		for (const Perturbation &pt : kPerturbations) {
+			if (only >= 0 && &pt != &kPerturbations[only]) {
+				continue;
+			}
+			Skirt s;
+			s.sync = std::getenv("AF_SYNC") ? float(std::atof(std::getenv("AF_SYNC"))) : 1.0f;
+			s.max_distance = maxd;
+			s.grow = pt.grow;
+			s.build(true, true);
+			const ClipResult r = run_clip(s, name, name[0] == 'S' ? 3.6f : 2.5f, 5.0f, pt.shift);
+			char b[32];
+			std::snprintf(b, sizeof(b), " %.3f", p99(r.stretch));
+			runs += b;
+			worst_p99 = std::max(worst_p99, p99(r.stretch));
+			worst.depth = std::max(worst.depth, r.depth);
+			worst.ref = std::max(worst.ref, r.ref);
+			worst.wrap = std::max(worst.wrap, r.wrap);
+			worst.waist = std::max(worst.waist, r.waist);
+		}
+		MESSAGE(std::string(name), ": stretch p99 per run", runs, "; worst: depth ", worst.depth * 1000.0f, " mm reference in the legs ", worst.ref * 1000.0f, " mm wrap ", worst.wrap * 57.3f, " deg");
 		CAPTURE(name);
-		CHECK(p99(r.stretch) <= 1.3f);
-		CHECK(r.depth < 0.005f);
-		CHECK(r.wrap < 0.5f * kPi);
-		CHECK(r.waist < 1e-4f);
+		CHECK(worst_p99 <= 1.3f);
+		CHECK(worst.depth < 0.005f);
+		CHECK(worst.wrap < 0.5f * kPi);
+		CHECK(worst.waist < 1e-4f);
 	}
 }
 

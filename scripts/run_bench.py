@@ -11,7 +11,10 @@ Runs (each headless, on the same figure and course):
   for the idle jitter ratio),
 * this addon with Reset teleports (the DESIGN teleport measure: distance from the animated pose in the
   teleport frame),
-* timing of 1 and 50 figures.
+* timing of 1 and 50 figures,
+* this addon at 60 fps under the small perturbations of bench/setups.gd PERTURBATIONS (collider radii
+  and the course's position): the solver is chaotic, so pen_max and the idle jitter ratio are judged
+  on the worst of them (perturbation 0 is the plain run).
 
 Writes <out>/summary.json and prints a table. With --check, exits with code 1 when a threshold of
 THRESHOLDS is exceeded (used by CI).
@@ -152,6 +155,8 @@ def main():
     ap.add_argument("--out", default=os.path.join(REPO, "out", "bench"))
     ap.add_argument("--quick", action="store_true", help="skip the 50-figure timing")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--perturbations", type=int, default=8,
+                    help="run the first n perturbations of bench/setups.gd (1 = the plain run only)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     o = lambda name: os.path.join(a.out, name)  # noqa: E731
@@ -171,6 +176,11 @@ def main():
     run(a.godot, ["--fixed-fps", "60", "--rig", "afterflow", "--frames", o("frames_afterflow_60b.json")])
     run(a.godot, ["--fixed-fps", "60", "--rig", "rigid", "--frames", o("frames_rigid_60.json")])
     S["afterflow_reset"] = run(a.godot, ["--fixed-fps", "60", "--rig", "afterflow", "--set", "teleport_mode=0"])
+    print("[bench] perturbations", flush=True)
+    perturbed = {0: rep_af}
+    for k in range(1, a.perturbations):
+        perturbed[k] = run(a.godot, ["--fixed-fps", "60", "--rig", "afterflow", "--perturb", str(k),
+                                     "--frames", o(f"frames_afterflow_60_p{k}.json")])
     if not a.quick:
         print("[bench] 50 figures", flush=True)
         S["afterflow_perf50"] = run(a.godot, ["--fixed-fps", "60", "--rig", "afterflow", "--perf", "50"])["perf"]
@@ -192,6 +202,14 @@ def main():
     for rig in ("afterflow", "standard"):
         e = idle_energy(F[f"{rig}_60"], 60.0)
         D[f"{rig}_idle_jitter_ratio"] = e / e_anim if e_anim > 0 else float("inf")
+    # the worst over the perturbations (perturbation 0 = the plain run)
+    worst_pen = {g: max(perturbed[k][g]["pen_max"] for k in perturbed) for g in GROUPS}
+    jit = {0: D["afterflow_idle_jitter_ratio"]}
+    for k in perturbed:
+        if k > 0:
+            jit[k] = idle_energy(load_frames(o(f"frames_afterflow_60_p{k}.json")), 60.0) / e_anim if e_anim > 0 else float("inf")
+    D["perturbed_pen_max"] = {g: [perturbed[k][g]["pen_max"] for k in sorted(perturbed)] for g in GROUPS}
+    D["perturbed_idle_jitter_ratio"] = [jit[k] for k in sorted(jit)]
     S["derived"] = D
 
     # table
@@ -222,6 +240,9 @@ def main():
               f"jitter: {rs['jitter'] * 1000:.1f} |")
     print(f"| all | idle >8 Hz energy / animation | {D['afterflow_idle_jitter_ratio']:.3f} | "
           f"{D['standard_idle_jitter_ratio']:.3f} |")
+    print(f"| all | worst of {len(perturbed)} perturbations: pen_max mm | "
+          + " ".join(f"{g} {worst_pen[g] * 1000:.1f}" for g in GROUPS) + " | - |")
+    print(f"| all | worst of {len(perturbed)} perturbations: idle >8 Hz energy / animation | {max(jit.values()):.3f} | - |")
     print(f"| all | reproducible | {D['reproducible']} | - |")
     print(f"| 1 figure | usec per frame (median) | {rep_af['perf']['usec_median']:.0f} | {rep_st['perf']['usec_median']:.0f} |")
     if "afterflow_perf50" in S:
@@ -233,8 +254,8 @@ def main():
     if a.check:
         bad = []
         for g in GROUPS:
-            if rep_af[g]["pen_max"] > THRESHOLDS["pen_max_m"]:
-                bad.append(f"{g} pen_max {rep_af[g]['pen_max']:.4f}")
+            if worst_pen[g] > THRESHOLDS["pen_max_m"]:
+                bad.append(f"{g} pen_max {worst_pen[g]:.4f} (worst of {len(perturbed)} perturbations)")
             if rep_af[g]["edge_p99"] > THRESHOLDS["edge_p99_m"]:
                 bad.append(f"{g} edge_p99 {rep_af[g]['edge_p99']:.4f}")
             if rep_af[g]["teleport_jump"] > THRESHOLDS["teleport_pop_m"]:
@@ -246,8 +267,8 @@ def main():
                 bad.append(f"fps rms {c} {v:.4f}")
         if not D["reproducible"]:
             bad.append("not reproducible")
-        if D["afterflow_idle_jitter_ratio"] > THRESHOLDS["idle_jitter_ratio"]:
-            bad.append(f"idle jitter ratio {D['afterflow_idle_jitter_ratio']:.3f}")
+        if max(jit.values()) > THRESHOLDS["idle_jitter_ratio"]:
+            bad.append(f"idle jitter ratio {max(jit.values()):.3f} (worst of {len(perturbed)} perturbations)")
         if bad:
             print("[bench] FAILED: " + "; ".join(bad))
             sys.exit(1)
