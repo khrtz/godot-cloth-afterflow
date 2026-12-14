@@ -42,6 +42,8 @@ void Reference::build(const std::vector<Vec3> &rest, const std::vector<int> &row
 	theta_.assign(size_t(n), 0.0f);
 	len_.assign(size_t(n), 0.0f);
 	theta_rest_.assign(size_t(n), 0.0f);
+	cos_rest_.assign(size_t(n), 1.0f);
+	sin_rest_.assign(size_t(n), 0.0f);
 	down_rest_.assign(size_t(n), 0.0f);
 	out_rest_d_.assign(size_t(n), 0.0f);
 	hoop_rest_.assign(size_t(n), 0.0f);
@@ -78,6 +80,8 @@ void Reference::build(const std::vector<Vec3> &rest, const std::vector<int> &row
 			const Vec3 d = rest[i] - rest[size_t(index(c, r - 1))];
 			len_[i] = length(d);
 			theta_rest_[i] = std::atan2(dot(d, o), dot(d, axis_rest_));
+			cos_rest_[i] = std::cos(theta_rest_[i]);
+			sin_rest_[i] = std::sin(theta_rest_[i]);
 			path_[i] = path_[i - 1] + len_[i];
 			// every segment turns out from where it hangs, never in: it is at most len sin(min(rest, 0)) in
 			in_most_[size_t(c)] += len_[i] * std::max(0.0f, -std::sin(theta_rest_[i]));
@@ -328,14 +332,14 @@ void Reference::gather_candidates(int c, int r, const RefShape *shapes, const Re
 // leaves the region at a grazing angle those steps shrink geometrically, so a step is never less than
 // s.min_step (a clear gap narrower than that may be stepped over); the first clear place is then found
 // by halving back toward the last place inside.
-float Reference::swing_out(const Vec3 &o, float len, const Vec3 &u, const Vec3 &v, float theta, int i, const RefShape *shapes, const ReferenceSettings &s) {
+float Reference::swing_out(const Vec3 &o, float len, const Vec3 &u, const Vec3 &v, float theta, float cs, float sn, int i, const RefShape *shapes, const ReferenceSettings &s) {
 	if (len <= 1e-6f || cand_count_[size_t(i)] == 0) {
 		return theta;
 	}
 	auto at = [&](float th) { return o + (u * std::cos(th) + v * std::sin(th)) * len; };
 	float th = theta, inside = theta;
 	for (int k = 0; k < s.max_steps; k++) {
-		const float d = clearance(at(th), i, shapes, s);
+		const float d = clearance(k == 0 ? o + (u * cs + v * sn) * len : at(th), i, shapes, s);
 		if (d >= 0.0f) {
 			if (th > inside) {
 				// the edge is between inside (in) and th (out)
@@ -460,12 +464,14 @@ void Reference::update(const Xform &frame, const Vec3 *roots, const RefShape *sh
 			const size_t i = size_t(index(c, r));
 			const Vec3 &o = x_[size_t(index(c, r - 1))];
 			const Vec3 &v = out_w_[size_t(c)];
-			float start = theta_rest_[i];
+			float start = theta_rest_[i], cs = cos_rest_[i], sn = sin_rest_[i];
 			if (s.toward_rest_place) {
 				const Vec3 to = x_[size_t(index(c, 0))] + u * down_rest_[i] + v * out_rest_d_[i] - o;
 				start = std::atan2(dot(to, v), dot(to, u));
+				cs = std::cos(start);
+				sn = std::sin(start);
 			}
-			theta_[i] = swing_out(o, len_[i], u, v, start, int(i), shapes, s);
+			theta_[i] = swing_out(o, len_[i], u, v, start, cs, sn, int(i), shapes, s);
 			if (s.closure_cap > 0.0f) {
 				// exploring: the segment also goes over any shape it meets further out, up to closure_cap
 				float th = theta_[i];
@@ -474,14 +480,14 @@ void Reference::update(const Xform &frame, const Vec3 *roots, const RefShape *sh
 					const Vec3 p = o + (u * std::cos(th) + v * std::sin(th)) * L;
 					const float d = clearance(p, int(i), shapes, s);
 					if (d < 0.0f) {
-						th = swing_out(o, len_[i], u, v, th, int(i), shapes, s);
+						th = swing_out(o, len_[i], u, v, th, std::cos(th), std::sin(th), int(i), shapes, s);
 						theta_[i] = th;
 						continue;
 					}
 					th += std::max(d / L, s.min_step);
 				}
 			}
-			x_[i] = place(c, r, theta_[i], u);
+			x_[i] = theta_[i] == start ? o + (u * cs + v * sn) * len_[i] : place(c, r, theta_[i], u);
 		}
 		// 4. the row's hoops and diagonals, measured
 		for (int c = 0; c < columns; c++) {

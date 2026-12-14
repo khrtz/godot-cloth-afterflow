@@ -45,7 +45,7 @@ struct ReferenceSettings {
 	float max_angle = 3.14159265358979f; // furthest a segment turns out from the group's axis (rad)
 	int max_steps = 256; // steps of the outward search per segment (a circle running just inside a shape takes many)
 	float min_step = 2e-3f; // the least step of the outward search (rad)
-	float angle_tolerance = 2e-5f; // the outward search's last step is halved down to this (rad)
+	float angle_tolerance = 1e-3f; // the outward search's last step is halved down to this (rad; 0.07 mm at 7 cm)
 	float closure_cap = 0.0f; // exploring: > 0, a segment is put over every shape it meets out to this angle (rad)
 	// each segment starts its outward search from the way to its own hung rest place (below a shape the
 	// column heads back in to where it hangs) instead of from its hung rest angle
@@ -125,7 +125,8 @@ private:
 	// the shapes particle i (row >= 1) may meet this frame: those its sphere round the particle above reaches
 	void gather_candidates(int c, int r, const RefShape *shapes, const ReferenceSettings &s);
 	// the least angle from `theta` on that puts the segment's end outside the shapes
-	float swing_out(const Vec3 &o, float len, const Vec3 &u, const Vec3 &v, float theta, int i, const RefShape *shapes, const ReferenceSettings &s);
+	// (cs, sn: cos and sin of theta)
+	float swing_out(const Vec3 &o, float len, const Vec3 &u, const Vec3 &v, float theta, float cs, float sn, int i, const RefShape *shapes, const ReferenceSettings &s);
 	Vec3 place(int c, int r, float th, const Vec3 &u) const;
 
 	std::vector<int> rows_, first_;
@@ -134,6 +135,7 @@ private:
 	Vec3 axis_rest_; // down the group, rest frame
 	std::vector<Vec3> out_rest_; // per column: outward in its radial plane, rest frame
 	std::vector<float> len_, theta_rest_; // per particle (row >= 1): the segment from the row above
+	std::vector<float> cos_rest_, sin_rest_; // per particle: of theta_rest_
 	std::vector<float> down_rest_, out_rest_d_; // per particle: its rest place from its column's root, down the axis and out
 	std::vector<float> hoop_rest_, sag_c2_; // per particle: rest distance to the next column; longest edge^2 for the sag
 	std::vector<float> hoop_open_; // per particle: the pleats' opening to the next column (0: 1 + hoop_slack)
