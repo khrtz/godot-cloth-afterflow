@@ -3,7 +3,9 @@ extends RefCounted
 ## modifier ran (the shown pose, the same way for every rig):
 ##   pen     deepest chain joint or tip inside the group's body volumes (m, true radii, not colliders)
 ##   edge    deepest point of a chain segment or of a line between neighbouring chains (3 samples
-##           per edge) inside those volumes (m)
+##           per edge) inside those volumes (m); on the first segment, the part beyond the depth of
+##           its root (the root is animated: a root inside a volume is the figure's, see root_in)
+##   root_in deepest chain root inside those volumes (m): the cloth's attachment inside a flexed limb
 ##   corner  largest distance between neighbouring chains at the same row / the rest distance
 ##   shape   mean angle between the shown and the animated segment directions (degrees)
 ##   fwd     mean forward offset of the tips from their animated position, figure frame (m)
@@ -84,6 +86,8 @@ func sample(dt: float) -> void:
 		var pen_at := ""
 		var vnames: Array = Setups.GROUP_VOLUMES[g]
 		var edge := 0.0
+		var edge_at := ""
+		var root_in := 0.0
 		var shape_sum := 0.0
 		var shape_n := 0
 		var fwd := 0.0
@@ -121,8 +125,15 @@ func sample(dt: float) -> void:
 							pen_at = "%s c%d j%d" % [vnames[wi], c, j]
 						pen = maxf(pen, d)
 						pen_n += 1
+					var base := 0.0
+					if j == 1:
+						base = maxf(0.0, fig.depth_in(w, s[0]))
+						root_in = maxf(root_in, base)
 					for u in [0.25, 0.5, 0.75]:
-						edge = maxf(edge, fig.depth_in(w, s[j - 1].lerp(s[j], u)))
+						var de: float = fig.depth_in(w, s[j - 1].lerp(s[j], u)) - base
+						if de > edge:
+							edge = de
+							edge_at = "%s seg c%d j%d" % [vnames[wi], c, j]
 				var ds := (s[j] - s[j - 1]).normalized()
 				var da := (a[j] - a[j - 1]).normalized()
 				shape_sum += rad_to_deg(acos(clampf(ds.dot(da), -1.0, 1.0)))
@@ -140,10 +151,13 @@ func sample(dt: float) -> void:
 				var rd: PackedFloat32Array = rows[k]
 				for j in range(1, rd.size()):
 					corner = maxf(corner, sa[j].distance_to(sb[j]) / maxf(rd[j], 1e-4))
-					for w in vols:
+					for wi in vols.size():
 						for u in [0.25, 0.5, 0.75]:
-							edge = maxf(edge, fig.depth_in(w, sa[j].lerp(sb[j], u)))
-		rec["groups"][g] = {"pen": pen, "pen_n": pen_n, "pen_at": pen_at, "edge": maxf(edge, 0.0), "corner": corner,
+							var de: float = fig.depth_in(vols[wi], sa[j].lerp(sb[j], u))
+							if de > edge:
+								edge = de
+								edge_at = "%s link c%d j%d" % [vnames[wi], k, j]
+		rec["groups"][g] = {"pen": pen, "pen_n": pen_n, "pen_at": pen_at, "edge": maxf(edge, 0.0), "edge_at": edge_at, "root_in": root_in, "corner": corner,
 			"shape": shape_sum / maxf(1.0, shape_n), "fwd": fwd, "jump": jump, "jump_rel": jump_rel}
 	if keep_positions:
 		rec["pos"] = pos
@@ -167,6 +181,7 @@ func report() -> Dictionary:
 		var pen: Array = []
 		var edge: Array = []
 		var corner := 0.0
+		var root_in := 0.0
 		var shape_walk: Array = []
 		var tele := 0.0
 		var tele_dev := 0.0
@@ -176,6 +191,7 @@ func report() -> Dictionary:
 			pen.append(G["pen"])
 			edge.append(G["edge"])
 			corner = maxf(corner, G["corner"])
+			root_in = maxf(root_in, G["root_in"])
 			if f["label"] == "walk":
 				shape_walk.append(G["shape"])
 			# the first frame at or after each teleport
@@ -188,7 +204,7 @@ func report() -> Dictionary:
 		out[g] = {
 			"pen_max": percentile(pen, 1.0), "pen_p95": percentile(pen, 0.95),
 			"pen_frames": pen.filter(func(x): return x > 0.0).size(), "frames": pen.size(),
-			"edge_max": percentile(edge, 1.0), "edge_p99": percentile(edge, 0.99), "edge_p95": percentile(edge, 0.95),
+			"root_in_max": root_in, "edge_max": percentile(edge, 1.0), "edge_p99": percentile(edge, 0.99), "edge_p95": percentile(edge, 0.95),
 			"corner_max": corner,
 			"shape_walk_deg": sw / maxf(1.0, shape_walk.size()),
 			"teleport_jump": tele,

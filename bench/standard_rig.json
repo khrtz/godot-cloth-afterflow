@@ -5,10 +5,10 @@
       "stiffness": [2.0, 0.9], "drag": 0.6, "gravity": 0.4, "radius": 0.015, "end_length": 0.0925,
       "center": "node", "axis": "all", "inertia": 0.05, "inertia_max": 0.6 },
     { "name": "hair", "root": "^hair_c\\d+_1$", "member": "^hair_c\\d+_\\d+$",
-      "stiffness": [1.6, 0.8], "drag": 0.5, "gravity": 0.4, "radius": 0.02, "end_length": 0.0784,
+      "stiffness": [1.6, 0.8], "drag": 0.5, "gravity": 0.4, "radius": 0.02, "end_length": 0.0781,
       "center": "node", "axis": "all", "inertia": 0.05, "inertia_max": 0.6 },
     { "name": "cape", "root": "^cape_c\\d+_1$", "member": "^cape_c\\d+_\\d+$",
-      "stiffness": [1.4, 0.6], "drag": 0.5, "gravity": 0.5, "radius": 0.02, "end_length": 0.1249,
+      "stiffness": [1.4, 0.6], "drag": 0.5, "gravity": 0.5, "radius": 0.02, "end_length": 0.1222,
       "center": "node", "axis": "all", "inertia": 0.05, "inertia_max": 0.6 }
   ]
 }

@@ -97,9 +97,11 @@ RIG = "game_engine"
 ARM_DOWN_DEG = 14.0          # arm angle from vertical, baked into the rest pose
 ARM_FORWARD_DEG = 6.0
 
-SKIRT_COLUMNS, SKIRT_SEGMENTS = 12, 5
-HAIR_COLUMNS, HAIR_SEGMENTS = 7, 6
-CAPE_COLUMNS, CAPE_SEGMENTS = 7, 6
+SKIRT_COLUMNS, SKIRT_SEGMENTS = 16, 5
+HAIR_COLUMNS, HAIR_SEGMENTS = 9, 6
+CAPE_COLUMNS, CAPE_SEGMENTS = 9, 6
+CAPE_SPAN_DEG = 64.0         # chains stay behind the arms (an edge chain over the arm fights the arm swing)
+CAPE_FADE_DEG = (80.0, 106.0)  # past the chains the cloth follows the outer chain, then fades to spine_03 over the shoulder
 
 LEG_BONES = {"thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r", "ball_l", "ball_r"}
 ARM_PREFIX = ("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky")
@@ -579,7 +581,7 @@ def vol_dist(p, v):
     return float(np.linalg.norm(p - (a + ab * t))) - r
 
 
-def clear_joints(cols, outs, margin=0.008, skip_first=False):
+def clear_joints(cols, outs, margin=0.025, skip_first=False):
     """Move chain joints outward (along each column's outward vector, horizontal) until they are at least
     `margin` outside every collision volume, so the simulation does not start with joints inside."""
     moved = 0.0
@@ -1168,9 +1170,9 @@ def build_cape(arm, bs, coll, info):
             uparam.append(i / (NUc - 1))
     faces = grid_faces(NUc, NV)
     cape = mesh_object("Cape", verts, faces, arm, uvs, {"sm_v": vparam, "sm_u": uparam}, coll)
-    # chains: columns at psi in [-60, 60], root where the cloth leaves the shoulder line
+    # chains: columns at psi in [-CAPE_SPAN, CAPE_SPAN], root where the cloth leaves the shoulder line
     z_root = sh_z - 0.035
-    psi_c = np.linspace(math.radians(60), math.radians(-60), CAPE_COLUMNS)
+    psi_c = np.linspace(math.radians(CAPE_SPAN_DEG), math.radians(-CAPE_SPAN_DEG), CAPE_COLUMNS)
     cols, outs = [], []
 
     def column_poly(psi):
@@ -1202,7 +1204,7 @@ def build_cape(arm, bs, coll, info):
         for i in range(NUc):
             psi = psis[i]
             jr = root_arc[i]
-            f = (math.radians(60) - psi) / math.radians(120) * (CAPE_COLUMNS - 1)
+            f = (math.radians(CAPE_SPAN_DEG) - psi) / math.radians(2 * CAPE_SPAN_DEG) * (CAPE_COLUMNS - 1)
             f = min(max(f, 0.0), CAPE_COLUMNS - 1 - 1e-6)
             c0 = int(math.floor(f))
             if jr >= NV - 1:
@@ -1211,6 +1213,9 @@ def build_cape(arm, bs, coll, info):
                 L = colinfo[i][1]
                 sl = (1 - (f - c0)) * seg_len[c0] + (f - c0) * seg_len[min(c0 + 1, CAPE_COLUMNS - 1)]
                 s = min((j - jr) / (NV - 1) * L / sl, float(CAPE_SEGMENTS))
+                # past the outer chains (over the shoulders) the cloth follows the torso, not the edge chain
+                fade = 1.0 - float(smoothstep(math.radians(CAPE_FADE_DEG[0]), math.radians(CAPE_FADE_DEG[1]), abs(psi)))
+                s = (s + 0.5) * fade - 0.5
             W.append(chain_weight("spine_03", names, (c0, min(c0 + 1, CAPE_COLUMNS - 1), f - c0), s, CAPE_SEGMENTS))
     assign_weights(cape, W)
     outer = fabric_material("Cape_Wool", (0.16, 0.012, 0.018), sheen=0.45, rough=0.86, weave_scale=1100,

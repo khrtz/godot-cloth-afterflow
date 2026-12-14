@@ -32,7 +32,7 @@ GROUPS = ("skirt", "hair", "cape")
 # some room). The DESIGN targets that are not met are reported, not enforced; see the README.
 THRESHOLDS = {
     "pen_max_m": 0.03,             # any group, this addon, 60 fps
-    "edge_p99_m": 0.06,
+    "edge_p99_m": 0.03,            # the first segment counted beyond the depth of its animated root
     "fps_rms_m": 0.01,             # 30 / 144 / jitter against 60 fps, all joints
     "teleport_from_anim_m": 0.01,  # Reset mode
     "teleport_pop_m": 0.01,        # Keep mode
@@ -203,7 +203,7 @@ def main():
     print("| group | metric | Afterflow | standard |")
     print("| --- | --- | --- | --- |")
     for g, ra, rs in rows:
-        for k, unit, scale in (("pen_max", "mm", 1000), ("edge_p99", "mm", 1000), ("corner_max", "", 1),
+        for k, unit, scale in (("pen_max", "mm", 1000), ("edge_p99", "mm", 1000), ("root_in_max", "mm", 1000), ("corner_max", "", 1),
                                ("shape_walk_deg", "deg", 1), ("teleport_jump", "mm", 1000),
                                ("stop_overshoot", "mm", 1000), ("stop_settle_s", "s", 1)):
             print(f"| {g} | {k} {unit} | {ra.get(k, 0) * scale:.1f} | {rs.get(k, 0) * scale:.1f} |")
