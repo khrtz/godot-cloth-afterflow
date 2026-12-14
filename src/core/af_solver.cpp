@@ -372,6 +372,7 @@ void System::substep(float s0, float s1, float h) {
 		solve_self_collisions();
 		AF_PROF(2);
 		solve_collisions(it == iters - 1);
+		collide_layers();
 	}
 	{
 		AF_PROF(6);
@@ -478,6 +479,8 @@ void System::predict(float h) {
 	}
 }
 
+static constexpr float kLiftedLimit = 2.0944f; // 120 degrees
+
 void System::solve_constraints(float h) {
 	const float inv_h2 = 1.0f / (h * h);
 	// a. stretch: parent to child along each chain (root to tip, Gauss-Seidel)
@@ -546,7 +549,9 @@ void System::solve_constraints(float h) {
 					const float c = clampf(dot(dir, want), -1.0f, 1.0f);
 					// a segment the pose lifts (gravity_falloff) may hang further from it
 					const float lifted = 1.0f - shape_scale_[p];
-					const float limit = lifted > 1e-3f ? std::min(kPi, pp.angle_limit + lifted * 0.5f * kPi) : pp.angle_limit;
+					// (to 120 degrees at most: hair of a lowered head may fall forward, not flip over
+					// its root into a spike)
+					const float limit = lifted > 1e-3f ? std::max(pp.angle_limit, std::min(kLiftedLimit, pp.angle_limit + lifted * 0.5f * kPi)) : pp.angle_limit;
 					const float cos_limit = lifted > 1e-3f ? std::cos(limit) : cos_limit_[p];
 					if (c < cos_limit) {
 						const float ang = std::acos(c);
@@ -609,7 +614,10 @@ void System::solve_constraints(float h) {
 					x_[p] = anim_step_[p] + d * (tether / len);
 				}
 			}
-			if (g.settings.backstop_enabled && pp.backstop >= 0.0f && scale >= 0.6f) {
+			// fades out between scale 0.8 and 0.5: a switch here made a slanted cape buzz as the
+			// breathing pose crossed it
+			const float bk = clampf((scale - 0.5f) / 0.3f, 0.0f, 1.0f);
+			if (g.settings.backstop_enabled && pp.backstop >= 0.0f && bk > 0.0f) {
 				const Vec3 r = anim_step_[p] - bo;
 				const Vec3 radial = r - bu * dot(r, bu);
 				const float rl = length(radial);
@@ -617,7 +625,7 @@ void System::solve_constraints(float h) {
 					const Vec3 out = radial / rl;
 					const float depth = dot(x_[p] - anim_step_[p], out);
 					if (depth < -pp.backstop) {
-						x_[p] += out * (-pp.backstop - depth);
+						x_[p] += out * ((-pp.backstop - depth) * bk * bk * (3.0f - 2.0f * bk));
 					}
 				}
 			}
@@ -1116,17 +1124,28 @@ void System::collide_group(int gi, bool points_only, bool record) {
 					continue;
 				}
 				if (gs.kind != GroupKind::Chains && col.desc.shape == ColliderShape::Capsule) {
-					// the cloth hangs from its roots: a limb in its way is wrapped on the side that
-					// faces the roots (a thigh inside the skirt on its outer side, a thigh lifted
-					// through the front on its top, a leg kicked back past the hem on its front), never
-					// left between two neighbouring chains
+					// the side of the roots: the cloth hangs from them, so a limb in its way is wrapped on the side
+					// that faces them (a thigh inside the skirt on its outer side, a thigh lifted through
+					// the front on its top, a leg kicked back past the hem on its front), never left between
+					// two neighbouring chains. Where the animated link is outside the limb on that same side,
+					// its own direction from the limb instead: it moves smoothly with the pose, so small
+					// differences in the input (the frame rate) do not grow into a link sliding round the
+					// other way
+					const Vec3 axis = normalized(col.b1 - col.a1, Vec3(0, 1, 0));
 					const Vec3 roots = (anim_step_[chains_[particle_chain_[l.a]].first_particle] +
 										 anim_step_[chains_[particle_chain_[l.b]].first_particle]) * 0.5f;
 					const Vec3 xm = (x_[l.a] + x_[l.b]) * 0.5f;
-					const Vec3 q = lerp(col.a1, col.b1, closest_t_on_segment(col.a1, col.b1, xm));
-					const Vec3 axis = normalized(col.b1 - col.a1, Vec3(0, 1, 0));
-					Vec3 side = roots - q;
+					Vec3 side = roots - lerp(col.a1, col.b1, closest_t_on_segment(col.a1, col.b1, xm));
 					side = side - axis * dot(side, axis);
+					const Vec3 am = (anim_step_[l.a] + anim_step_[l.b]) * 0.5f;
+					const float ta = closest_t_on_segment(col.a1, col.b1, am);
+					const Vec3 qa = lerp(col.a1, col.b1, ta);
+					const float ra = col.desc.radius_a + (col.rb - col.desc.radius_a) * ta;
+					Vec3 aside = am - qa;
+					aside = aside - axis * dot(aside, axis);
+					if (length_sq(am - qa) >= ra * ra && dot(aside, side) > 0.0f) {
+						side = aside;
+					}
 					if (length_sq(side) > 1e-10f) {
 						const Vec3 out = normalized(side);
 						collide_edge(l.a, l.b, col, &out);
@@ -1150,6 +1169,97 @@ void System::solve_collisions(bool record) {
 		for (int gi = 0; gi < int(groups_.size()); gi++) {
 			if (groups_[gi].settings.edge_collision) {
 				collide_group(gi, true, false);
+			}
+		}
+	}
+}
+
+// Layered cloth: the particles of a group stay outside the chain segments of the groups it lies over,
+// on the side away from that group's axis (a cape over a skirt that flares out over the hips in a
+// crouch). One-sided, so a particle that came in from the outside leaves outward, never through.
+// Uses the chain bounds of the last collide_group pass.
+void System::collide_layers() {
+	constexpr float kMargin = 0.01f; // the points moved a little since the bounds were taken
+	constexpr float kReach = 0.15f; // deeper than this behind a segment = the far side, left alone
+	constexpr float kGap = 0.005f;
+	constexpr float kSoft = 0.25f;
+	for (int gi = 0; gi < int(groups_.size()); gi++) {
+		const Group &g = groups_[gi];
+		const uint32_t mask = g.settings.outside_groups;
+		if (mask == 0) {
+			continue;
+		}
+		for (int hi = 0; hi < int(groups_.size()) && hi < 32; hi++) {
+			if (hi == gi || (mask & (1u << hi)) == 0) {
+				continue;
+			}
+			const Group &h = groups_[hi];
+			for (int k = 0; k < g.chain_count; k++) {
+				const Chain &c = chains_[g.first_chain + k];
+				for (int j = 1; j < c.count; j++) {
+					const int i = c.first_particle + j;
+					if (w_[i] <= 0.0f) {
+						continue;
+					}
+					const float ri = kGap + kMargin;
+					for (int m = 0; m < h.chain_count; m++) {
+						const int ch = h.first_chain + m;
+						const Vec3 &lo = chain_lo_[ch];
+						const Vec3 &hi2 = chain_hi_[ch];
+						const Vec3 &p = x_[i];
+						if (p.x < lo.x - ri || p.y < lo.y - ri || p.z < lo.z - ri || p.x > hi2.x + ri || p.y > hi2.y + ri ||
+								p.z > hi2.z + ri) {
+							continue;
+						}
+						const Chain &hc = chains_[ch];
+						for (int s = 1; s < hc.count; s++) {
+							const int a = hc.first_particle + s - 1;
+							const int b = a + 1;
+							const float t = closest_t_on_segment(x_[a], x_[b], x_[i]);
+							const Vec3 q = lerp(x_[a], x_[b], t);
+							// the radius of the cloth underneath and a thin gap: the layer's own radius is
+							// for the body; over cloth it would hold the cape a hand's width off the skirt
+							const float R = kGap + params_[a].radius + (params_[b].radius - params_[a].radius) * t;
+							const Vec3 d = x_[i] - q;
+							const float d2 = length_sq(d);
+							Vec3 o = q - h.axis_o;
+							o = o - h.axis_u * dot(o, h.axis_u);
+							const float ol = length(o);
+							if (ol < 1e-6f) {
+								continue;
+							}
+							o = o / ol;
+							const float along = dot(d, o);
+							if (along >= R || along < -kReach) {
+								continue;
+							}
+							const float side2 = std::max(0.0f, d2 - along * along);
+							if (side2 >= R * R) {
+								continue;
+							}
+							// never more room than the animated pose leaves there: hair drawn lying on
+							// the cape is held where it is drawn, not pushed off against its own spring
+							const float ta = closest_t_on_segment(anim_step_[a], anim_step_[b], anim_step_[i]);
+							const float along_anim = dot(anim_step_[i] - lerp(anim_step_[a], anim_step_[b], ta), o);
+							if (along_anim < -R) {
+								continue; // drawn on the inner side here (a lock over the front of the shoulder)
+							}
+							const float Rq = std::min(R, std::max(along_anim, 0.0f));
+							if (side2 >= Rq * Rq && along >= 0.0f) {
+								continue;
+							}
+							const float C = std::sqrt(std::max(0.0f, Rq * Rq - side2)) - along;
+							if (C <= 0.0f) {
+								continue;
+							}
+							// soft: a share per step (a hard stop here rattles hair resting on a moving cape)
+							const float push = C * kSoft;
+							x_[i] += o * push;
+							contact_push_[i] += push;
+							contact_normal_[i] = o;
+						}
+					}
+				}
 			}
 		}
 	}

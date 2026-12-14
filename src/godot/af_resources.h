@@ -122,6 +122,9 @@ public:
 	bool self_collision = false;
 	uint32_t collision_mask = 0xFFFFFFFFu;
 	uint32_t mutual_layer = 0;
+	// layered cloth: names of the groups this one lies over (a cape over a skirt); its particles stay
+	// on their outer side
+	PackedStringArray outside_of;
 	float influence = 1.0f;
 	bool enabled = true;
 	Ref<AFProfile> profile;
@@ -160,6 +163,8 @@ public:
 	bool get_self_collision() const { return self_collision; }
 	void set_collision_mask(uint32_t p_v) { collision_mask = p_v; emit_changed(); }
 	uint32_t get_collision_mask() const { return collision_mask; }
+	void set_outside_of(const PackedStringArray &p_v) { outside_of = p_v; bump(); }
+	PackedStringArray get_outside_of() const { return outside_of; }
 	void set_mutual_layer(uint32_t p_v) { mutual_layer = p_v; emit_changed(); }
 	uint32_t get_mutual_layer() const { return mutual_layer; }
 	void set_influence(float p_v) { influence = p_v; emit_changed(); }

@@ -82,6 +82,10 @@ struct GroupSettings {
 	bool edge_collision = true; // chain segments and links against spheres and capsules
 	bool self_collision = false; // particles of non-neighbouring chains keep apart
 	uint32_t mutual_layer = 0; // groups that share a bit here collide with each other's particles
+	// layering: bit k set = this group lies over group k (a cape over a skirt). Its particles stay on
+	// the outer side of that group's chain segments (outward from the group's axis), one way: the
+	// group under it does not feel them
+	uint32_t outside_groups = 0;
 	// output
 	float twist_to_surface = 1.0f; // Ring / Sheet: turn the bones so the cloth surface does not flip
 	float influence = 1.0f; // physics weight of the whole group
@@ -237,6 +241,7 @@ private:
 	void solve_collisions(bool record_contacts);
 	void update_velocities(float h);
 	void solve_self_collisions();
+	void collide_layers();
 	void compute_output(float extra_time, float last_h);
 	void collide_point(int p, const Collider &col, bool record);
 	bool edge_may_touch(int a, int b, const Collider &col) const;

@@ -566,9 +566,10 @@ def main():
         arm.rotation_euler = (0, 0, math.radians(YAW_DEG))
     build_studio()
     cam = make_camera(args.camera, len(insts))
-    if not args.no_labels and not single and args.camera != "face":
-        add_label(cam, LABELS[0], -0.25, (0.30, 0.31, 0.33))
-        add_label(cam, LABELS[1], 0.25, (0.08, 0.08, 0.09), accent=True)
+    if not args.no_labels and not single and args.camera not in ("face", "side"):
+        side = -1.0 if args.camera == "back" else 1.0   # seen from behind, the standard rig is on the right
+        add_label(cam, LABELS[0], -0.25 * side, (0.30, 0.31, 0.33))
+        add_label(cam, LABELS[1], 0.25 * side, (0.08, 0.08, 0.09), accent=True)
     os.makedirs(args.out, exist_ok=True)
     sc = bpy.context.scene
 

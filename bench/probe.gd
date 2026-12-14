@@ -69,6 +69,7 @@ func sample(dt: float) -> void:
 	var inv: Transform3D = fig.global_transform.affine_inverse()
 	var rec := {"t": time, "label": label, "groups": {}}
 	var pos := PackedFloat32Array()
+	var all_shown := {}
 	for g in groups:
 		var vols: Array = []
 		for vn in Setups.GROUP_VOLUMES[g]:
@@ -81,6 +82,7 @@ func sample(dt: float) -> void:
 			var bones: PackedInt32Array = fig.chains[g][c]
 			shown.append(fig.chain_points(bones, end_length[g]))
 			anim.append(fig.anim_chain_points(bones, end_length[g]))
+		all_shown[g] = shown
 		var pen := 0.0
 		var pen_n := 0
 		var pen_at := ""
@@ -159,10 +161,65 @@ func sample(dt: float) -> void:
 								edge_at = "%s link c%d j%d" % [vnames[wi], k, j]
 		rec["groups"][g] = {"pen": pen, "pen_n": pen_n, "pen_at": pen_at, "edge": maxf(edge, 0.0), "edge_at": edge_at, "root_in": root_in, "corner": corner,
 			"shape": shape_sum / maxf(1.0, shape_n), "fwd": fwd, "jump": jump, "jump_rel": jump_rel}
+	if all_shown.has("cape") and all_shown.has("skirt"):
+		rec["groups"]["cape"]["under"] = under_depth(all_shown["cape"], all_shown["skirt"])
 	if keep_positions:
 		rec["pos"] = pos
 	frames.append(rec)
 	time += dt
+
+
+## Deepest cape joint under the skirt: behind the line of a skirt chain, seen from the skirt's axis
+## (centre of its roots, mean first-segment direction), within half a column of it sideways (m).
+static func under_depth(over: Array, under: Array) -> float:
+	var n := under.size()
+	var o := Vector3.ZERO
+	var u := Vector3.ZERO
+	for ch in under:
+		o += ch[0]
+		u += ch[1] - ch[0]
+	o /= float(n)
+	u = u.normalized()
+	var half := 0.0
+	for k in n:
+		half = maxf(half, 0.5 * under[k][-1].distance_to(under[(k + 1) % n][-1]))
+	var deepest := 0.0
+	for ch in over:
+		for j in range(1, ch.size()):
+			var p: Vector3 = ch[j]
+			for sk in under:
+				for s in range(1, sk.size()):
+					var a: Vector3 = sk[s - 1]
+					var b: Vector3 = sk[s]
+					var ab := b - a
+					var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
+					if t <= 0.0 or t >= 1.0:
+						continue
+					var q := a + ab * t
+					var out := q - o
+					out -= u * out.dot(u)
+					if out.length_squared() < 1e-8:
+						continue
+					out = out.normalized()
+					var d := p - q
+					var along := d.dot(out)
+					if along >= 0.0 or along < -0.15:
+						continue
+					if (d - out * along).length() > half:
+						continue
+					deepest = maxf(deepest, -along)
+	return deepest
+
+
+## Share of the values above the limit.
+static func share_over(values: Array, limit: float) -> float:
+	if values.is_empty():
+		return 0.0
+	var n := 0
+	for x in values:
+		if x > limit:
+			n += 1
+	return float(n) / float(values.size())
 
 
 static func percentile(values: Array, q: float) -> float:
@@ -182,6 +239,7 @@ func report() -> Dictionary:
 		var edge: Array = []
 		var corner := 0.0
 		var root_in := 0.0
+		var under: Array = []
 		var shape_walk: Array = []
 		var tele := 0.0
 		var tele_dev := 0.0
@@ -192,6 +250,8 @@ func report() -> Dictionary:
 			edge.append(G["edge"])
 			corner = maxf(corner, G["corner"])
 			root_in = maxf(root_in, G["root_in"])
+			if G.has("under"):
+				under.append(G["under"])
 			if f["label"] == "walk":
 				shape_walk.append(G["shape"])
 			# the first frame at or after each teleport
@@ -204,7 +264,7 @@ func report() -> Dictionary:
 		out[g] = {
 			"pen_max": percentile(pen, 1.0), "pen_p95": percentile(pen, 0.95),
 			"pen_frames": pen.filter(func(x): return x > 0.0).size(), "frames": pen.size(),
-			"root_in_max": root_in, "edge_max": percentile(edge, 1.0), "edge_p99": percentile(edge, 0.99), "edge_p95": percentile(edge, 0.95),
+			"root_in_max": root_in, "under_p95": percentile(under, 0.95), "under_frames": share_over(under, 0.01), "edge_max": percentile(edge, 1.0), "edge_p99": percentile(edge, 0.99), "edge_p95": percentile(edge, 0.95),
 			"corner_max": corner,
 			"shape_walk_deg": sw / maxf(1.0, shape_walk.size()),
 			"teleport_jump": tele,

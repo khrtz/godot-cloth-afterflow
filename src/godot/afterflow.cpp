@@ -557,6 +557,26 @@ void Afterflow::_ensure_built() {
 		collider_refs_.push_back(c);
 		collider_bones_.push_back(c->bone.is_empty() ? -1 : sk->find_bone(c->bone));
 	}
+	// layering by group name
+	for (const GroupMap &m : maps_) {
+		if (m.core_group < 0 || m.group->outside_of.is_empty()) {
+			continue;
+		}
+		uint32_t mask = 0;
+		for (int k = 0; k < m.group->outside_of.size(); k++) {
+			bool found_group = false;
+			for (const GroupMap &o : maps_) {
+				if (o.core_group >= 0 && o.core_group < 32 && &o != &m && o.group->group_name == m.group->outside_of[k]) {
+					mask |= 1u << o.core_group;
+					found_group = true;
+				}
+			}
+			if (!found_group) {
+				UtilityFunctions::push_warning("Afterflow: group '", m.group->group_name, "' lies over '", m.group->outside_of[k], "', which is not a group with chains");
+			}
+		}
+		sys_.group(m.core_group).outside_groups = mask;
+	}
 	sys_.finalize();
 	for (GroupMap &m : maps_) {
 		if (m.core_group >= 0) {

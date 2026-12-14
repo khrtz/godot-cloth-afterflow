@@ -176,6 +176,8 @@ void AFGroup::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_self_collision"), &AFGroup::get_self_collision);
 	ClassDB::bind_method(D_METHOD("set_collision_mask", "value"), &AFGroup::set_collision_mask);
 	ClassDB::bind_method(D_METHOD("get_collision_mask"), &AFGroup::get_collision_mask);
+	ClassDB::bind_method(D_METHOD("set_outside_of", "value"), &AFGroup::set_outside_of);
+	ClassDB::bind_method(D_METHOD("get_outside_of"), &AFGroup::get_outside_of);
 	ClassDB::bind_method(D_METHOD("set_mutual_layer", "value"), &AFGroup::set_mutual_layer);
 	ClassDB::bind_method(D_METHOD("get_mutual_layer"), &AFGroup::get_mutual_layer);
 	ClassDB::bind_method(D_METHOD("set_influence", "value"), &AFGroup::set_influence);
@@ -207,6 +209,7 @@ void AFGroup::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "self_collision"), "set_self_collision", "get_self_collision");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "collision_mask", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_collision_mask", "get_collision_mask");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "mutual_layer", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_mutual_layer", "get_mutual_layer");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "outside_of"), "set_outside_of", "get_outside_of");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "influence", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_influence", "get_influence");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "profile", PROPERTY_HINT_RESOURCE_TYPE, "AFProfile"), "set_profile", "get_profile");
 
@@ -242,6 +245,9 @@ Dictionary AFGroup::to_dict() const {
 	d["self_collision"] = self_collision;
 	d["collision_mask"] = int64_t(collision_mask);
 	d["mutual_layer"] = int64_t(mutual_layer);
+	if (!outside_of.is_empty()) {
+		d["outside_of"] = outside_of;
+	}
 	d["influence"] = influence;
 	d["enabled"] = enabled;
 	if (profile.is_valid()) {
@@ -278,6 +284,9 @@ void AFGroup::from_dict(const Dictionary &p_dict) {
 	self_collision = p_dict.get("self_collision", self_collision);
 	collision_mask = uint32_t(int64_t(p_dict.get("collision_mask", int64_t(collision_mask))));
 	mutual_layer = uint32_t(int64_t(p_dict.get("mutual_layer", int64_t(mutual_layer))));
+	if (p_dict.has("outside_of")) {
+		outside_of = PackedStringArray(p_dict["outside_of"]);
+	}
 	influence = p_dict.get("influence", influence);
 	enabled = p_dict.get("enabled", enabled);
 	if (p_dict.has("profile")) {

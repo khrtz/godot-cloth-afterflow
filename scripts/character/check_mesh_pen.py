@@ -80,13 +80,13 @@ def depth_inside(pts, trees):
     worst = 0.0
     at = None
     for p in pts:
-        for tree in trees:
+        for name, tree in trees:
             loc, nrm, _, dist = tree.find_nearest(p, REACH)
             if loc is None or dist <= worst or (p - loc).dot(nrm) >= 0.0:
                 continue
             if all(crossings(tree, p, d) % 2 == 1 for d in RAYS):
                 worst = dist
-                at = p
+                at = (p, name)
     return worst, at
 
 
@@ -122,9 +122,10 @@ def main():
                         ob = bpy.data.objects[b]
                         trees[b] = BVHTree.FromObject(ob, dg)
                 pts = cloth_points(bpy.data.objects[cloth], dg, a.skip_top)
-                d, at = depth_inside(pts, [trees[b] for b in bodies])
+                d, at = depth_inside(pts, [(b.split(".")[-1].split("_")[-1], trees[b]) for b in bodies])
                 per[cloth].append({"t": q["t"], "phase": q.get("phase", ""), "depth": d,
-                                   "at": [round(x, 3) for x in at] if at is not None else None})
+                                   "at": [round(x, 3) for x in at[0]] if at is not None else None,
+                                   "in": at[1] if at is not None else None})
         res[key] = per
         print(f"[mesh] {key} done", flush=True)
     summary = {}

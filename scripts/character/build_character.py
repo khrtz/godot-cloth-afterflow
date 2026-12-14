@@ -100,6 +100,9 @@ ARM_FORWARD_DEG = 6.0
 SKIRT_COLUMNS, SKIRT_SEGMENTS = 16, 5
 HAIR_COLUMNS, HAIR_SEGMENTS = 9, 6
 CAPE_COLUMNS, CAPE_SEGMENTS = 9, 6
+SKIRT_LAYER_GAP = 0.03       # cape over skirt: extra room over the skirt's chain joints
+CAPE_SURFACE = {}            # set by build_cape for build_hair (not written to the rig JSON)
+HAIR_LAYER_GAP = 0.035       # hair over cape: the solver keeps the hair this far off the cape's chains
 CAPE_SPAN_DEG = 64.0         # chains stay behind the arms (an edge chain over the arm fights the arm swing)
 CAPE_FADE_DEG = (80.0, 106.0)  # past the chains the cloth follows the outer chain, then fades to spine_03 over the shoulder
 
@@ -515,6 +518,19 @@ def measure_volumes(arm, bs):
     loc = to_local(pel, aw)
     add("hips", "pelvis", dict(shape="capsule", radius=r, a=loc[0], b=loc[1]))
 
+    # waist: left-right capsule round the belt line (the belt and the skirt's waistband sit on it; a
+    # cape layer over them, so the bending back does not push the cape through the belt)
+    zw0 = float(B["spine_01"].head_local.z) - 0.01
+    m = bs.mask({"pelvis", "spine_01"})
+    P = bs.P[m]
+    s = P[(P[:, 2] > zw0) & (P[:, 2] < zw0 + 0.06)]
+    lo, hi = np.percentile(s[:, 1], 2), np.percentile(s[:, 1], 98)
+    r = 0.5 * (hi - lo) + 0.012
+    half_w = 0.5 * (np.percentile(s[:, 0], 99) - np.percentile(s[:, 0], 1)) + 0.012
+    aw = np.array([[max(half_w - r, 0.01), 0.5 * (lo + hi), zw0 + 0.03], [-max(half_w - r, 0.01), 0.5 * (lo + hi), zw0 + 0.03]])
+    loc = to_local(pel, aw)
+    add("waist", "pelvis", dict(shape="capsule", radius=r, a=loc[0], b=loc[1]))
+
     # torso: waist -> chest, radius = front-back half depth
     sp = B["spine_02"]
     m = bs.mask({"spine_01", "spine_02", "spine_03"}, exclude_arms=True)
@@ -532,6 +548,24 @@ def measure_volumes(arm, bs):
     aw = np.array([[rows[0, 1], rows[0, 2], rows[0, 0]], [rows[-1, 1], rows[-1, 2], rows[-1, 0]]])
     loc = to_local(sp, aw)
     add("torso", "spine_02", dict(shape="capsule", radius=float(np.percentile(rows[:, 3], 80)), a=loc[0], b=loc[1]))
+
+    # flanks: the torso is wider than deep; one capsule per side, as deep as the torso, out to its
+    # width (the ribs and the bodice under a cape that wraps round the sides)
+    fl = []
+    for z in np.linspace(z_w, z_c, 8):
+        s = P[np.abs(P[:, 2] - z) < 0.008]
+        if len(s) < 20:
+            continue
+        lo, hi = np.percentile(s[:, 1], 2), np.percentile(s[:, 1], 98)
+        fl.append((z, np.percentile(s[:, 0], 98), np.percentile(s[:, 0], 2), 0.5 * (lo + hi), 0.5 * (hi - lo)))
+    fl = np.array(fl)
+    r_f = float(np.percentile(fl[:, 4], 50)) * 0.9
+    for side, col in (("l", 1), ("r", 2)):
+        sgn = 1.0 if side == "l" else -1.0
+        xs = fl[:, col] - sgn * r_f
+        aw = np.array([[xs[0], fl[0, 3], fl[0, 0]], [xs[-1], fl[-1, 3], fl[-1, 0]]])
+        loc = to_local(sp, aw)
+        add("flank_" + side, "spine_02", dict(shape="capsule", radius=r_f, a=loc[0], b=loc[1]))
 
     # shoulders: left-right capsule across the shoulder blades (extra, for cape and hair)
     sp3 = B["spine_03"]
@@ -581,7 +615,16 @@ def vol_dist(p, v):
     return float(np.linalg.norm(p - (a + ab * t))) - r
 
 
-def clear_joints(cols, outs, margin=0.025, skip_first=False):
+# the volumes each group collides with in the bench rig (bench/setups.gd GROUP_VOLUMES)
+GROUP_VOLUMES = {
+    "skirt": {"thigh_l", "thigh_r", "shin_l", "shin_r", "knee_l", "knee_r", "hips"},
+    "hair": {"torso", "flank_l", "flank_r", "shoulders", "neck", "upperarm_l", "upperarm_r"},
+    "cape": {"torso", "flank_l", "flank_r", "shoulders", "waist", "hips", "thigh_l", "thigh_r", "shin_l", "shin_r",
+             "upperarm_l", "upperarm_r", "forearm_l", "forearm_r"},
+}
+
+
+def clear_joints(cols, outs, group, margin=0.025, skip_first=False):
     """Move chain joints outward (along each column's outward vector, horizontal) until they are at least
     `margin` outside every collision volume, so the simulation does not start with joints inside."""
     moved = 0.0
@@ -593,7 +636,7 @@ def clear_joints(cols, outs, margin=0.025, skip_first=False):
             if skip_first and k == 0:
                 continue
             for _ in range(40):
-                dm = min(vol_dist(pts[k], v) for v in VOLUMES_WORLD)
+                dm = min(vol_dist(pts[k], v) for v in VOLUMES_WORLD if v[4] in GROUP_VOLUMES[group])
                 if dm >= margin:
                     break
                 pts[k] = pts[k] + o * 0.002
@@ -1010,7 +1053,7 @@ def build_skirt(arm, bs, coll, info):
             pts.append((cxy[0] + r * math.cos(a), cxy[1] + r * math.sin(a), z))
         cols.append(np.array(pts))
         outs.append((math.cos(a), math.sin(a), 0.0))
-    cols = clear_joints(cols, outs)
+    cols = clear_joints(cols, outs, "skirt")
     names = add_chain_bones(arm, "skirt", cols, "pelvis", outs)
     # weights
     W = []
@@ -1103,7 +1146,16 @@ def build_cape(arm, bs, coll, info):
     sh_z = float(0.5 * (B["upperarm_l"].head_local.z + B["upperarm_r"].head_local.z))
     ua = bs.P[bs.mask({"upperarm_l", "upperarm_r"})]
     ua = ua[ua[:, 2] > sh_z - 0.06]
-    P = np.concatenate([P_torso, ua])
+    # the skirt's chain joints, so the cape hangs outside the skirt it lies over (by the skirt's
+    # particle radius more than the body clearance: the solver keeps the cape there)
+    sk = np.array([tuple(p) for b in B if b.name.startswith("skirt_c") for p in (b.head_local, b.tail_local)])
+    if len(sk):
+        rad = sk[:, :2] - np.array([0.0, float(np.median(sk[:, 1]))])
+        rad /= np.maximum(np.linalg.norm(rad, axis=1, keepdims=True), 1e-6)
+        sk = sk + np.concatenate([rad * SKIRT_LAYER_GAP, np.zeros((len(sk), 1))], axis=1)
+    else:
+        sk = np.zeros((0, 3))
+    P = np.concatenate([P_torso, ua, sk])
     neck = B["neck_01"]
     z_nb = float(neck.head_local.z) + 0.01
     neckpts = bs.P[bs.mask({"neck_01", "spine_03"})]
@@ -1156,6 +1208,16 @@ def build_cape(arm, bs, coll, info):
         z_hem += 0.05 * float(smoothstep(0.0, math.radians(52), abs(psi)))
         pts = pts[pts[:, 2] >= z_hem]
         profiles.append(pts)
+    # the cape's surface radius around cxy, for the hair that lies over it (build_hair)
+    zs_arr = np.asarray(zs)
+
+    def cape_radius(psi, z):
+        if abs(psi) > PSI_MAX or z > z_nb or z < z_bot:
+            return None
+        i = int(np.argmin(np.abs(psis - psi)))
+        k = int(np.clip(np.searchsorted(-zs_arr, -z), 0, len(zs_arr) - 1))
+        return float(Rm[i, k] + max(0.0, (z_nb - 0.12) - z) * flare)
+    CAPE_SURFACE.update(center=cxy.copy(), z_top=z_nb, radius=cape_radius)
     NV = 56
     verts, uvs, vparam, uparam, colinfo = [], [], [], [], []
     for i, pts in enumerate(profiles):
@@ -1187,7 +1249,7 @@ def build_cape(arm, bs, coll, info):
         rp, L = resample_polyline(poly, CAPE_SEGMENTS + 1)
         cols.append(rp)
         outs.append((math.sin(psi), math.cos(psi), 0.0))
-    cols = clear_joints(cols, outs)
+    cols = clear_joints(cols, outs, "cape")
     names = add_chain_bones(arm, "cape", cols, "spine_03", outs)
     # weights from (psi, own arc position)
     W = []
@@ -1265,6 +1327,27 @@ def build_hair(arm, cards, bs, coll, info, n_strands, seed, quick):
     bm.free()
     me = cards.data
     V = np.array([tuple(cards.matrix_world @ v.co) for v in me.vertices])
+    # long hair lies over the cape: cards inside the cape's surface (plus the room the solver keeps
+    # between the two layers) are moved out, fading in below the top of the cape
+    cs = CAPE_SURFACE if CAPE_SURFACE else None
+    if cs is not None:
+        moved = 0
+        inv = cards.matrix_world.inverted()
+        for vi in range(len(V)):
+            dc = V[vi, :2] - cs["center"]
+            rc = float(np.hypot(dc[0], dc[1]))
+            if rc < 1e-6:
+                continue
+            rq = cs["radius"](math.atan2(dc[0], dc[1]), float(V[vi, 2]))
+            if rq is None:
+                continue
+            fade = float(smoothstep(cs["z_top"] + 0.02, cs["z_top"] - 0.04, float(V[vi, 2])))
+            need = (rq + HAIR_LAYER_GAP - rc) * fade
+            if need > 0:
+                V[vi, :2] += dc / rc * need
+                me.vertices[vi].co = inv @ Vector(tuple(V[vi]))
+                moved += 1
+        log(f"hair: {moved} card vertices moved out over the cape")
     hb = bs.P[bs.mask({"head"}) & (bs.src == bs.body_name)]
     cxy = np.array([float(np.median(hb[:, 0])), float(np.median(hb[:, 1]))])
     z_head = float(head.head_local.z)
@@ -1291,7 +1374,7 @@ def build_hair(arm, cards, bs, coll, info, n_strands, seed, quick):
         cols.append(rp)
         outs.append((math.sin(psi), math.cos(psi), 0.0))
         ztip.append(zt)
-    cols = clear_joints(cols, outs)
+    cols = clear_joints(cols, outs, "hair")
     names = add_chain_bones(arm, "hair", cols, "head", outs)
     ztip = np.array(ztip)
     W = []

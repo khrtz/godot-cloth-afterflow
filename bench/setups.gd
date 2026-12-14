@@ -13,13 +13,14 @@ const SpringRigConfigScript := preload("res://bench/rigkit/spring_rig_config.gd"
 ## Volumes each group is measured against (and collides with).
 const GROUP_VOLUMES := {
 	"skirt": ["thigh_l", "thigh_r", "shin_l", "shin_r", "knee_l", "knee_r", "hips"],
-	"hair": ["torso", "shoulders", "neck", "upperarm_l", "upperarm_r"],
-	"cape": ["torso", "shoulders", "hips", "thigh_l", "thigh_r", "shin_l", "shin_r", "upperarm_l", "upperarm_r", "forearm_l", "forearm_r"],
+	"hair": ["torso", "flank_l", "flank_r", "shoulders", "neck", "upperarm_l", "upperarm_r"],
+	"cape": ["torso", "flank_l", "flank_r", "shoulders", "waist", "hips", "thigh_l", "thigh_r", "shin_l", "shin_r", "upperarm_l", "upperarm_r", "forearm_l", "forearm_r"],
 }
 const LAYER := {
 	"thigh_l": 1, "thigh_r": 1, "shin_l": 1, "shin_r": 1, "knee_l": 1, "knee_r": 1, "hips": 1,
-	"torso": 2, "shoulders": 2, "neck": 2, "head": 2,
+	"torso": 2, "flank_l": 2, "flank_r": 2, "shoulders": 2, "neck": 2, "head": 2,
 	"upperarm_l": 4, "upperarm_r": 4, "forearm_l": 4, "forearm_r": 4,
+	"waist": 8,
 }
 
 

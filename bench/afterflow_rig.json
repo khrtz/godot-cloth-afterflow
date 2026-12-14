@@ -17,7 +17,7 @@
     },
     {
       "name": "hair", "root": "^hair_c\\d+_1$", "member": "^hair_c\\d+_\\d+$", "kind": "chains",
-      "end_length": 0.0781, "edge_collision": true, "collision_mask": 6,
+      "end_length": 0.0821, "edge_collision": true, "collision_mask": 6,
       "profile": {
         "stiffness": 5.0, "stiffness_curve": [[0, 1.0], [1, 0.45]],
         "drag": 2.5, "gravity_scale": 1.0, "radius": 0.022, "angle_limit_degrees": 80,
@@ -28,7 +28,7 @@
     },
     {
       "name": "cape", "root": "^cape_c\\d+_1$", "member": "^cape_c\\d+_\\d+$", "kind": "auto",
-      "end_length": 0.1222, "link_diagonal": true, "edge_collision": true, "collision_mask": 7,
+      "end_length": 0.1257, "link_diagonal": true, "edge_collision": true, "collision_mask": 15, "outside_of": ["skirt"],
       "profile": {
         "stiffness": 4.0, "stiffness_curve": [[0, 1.0], [1, 0.45]],
         "drag": 2.0, "gravity_scale": 1.0, "radius": 0.025, "angle_limit_degrees": 80,

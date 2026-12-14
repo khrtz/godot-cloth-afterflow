@@ -203,10 +203,13 @@ def main():
     print("| group | metric | Afterflow | standard |")
     print("| --- | --- | --- | --- |")
     for g, ra, rs in rows:
-        for k, unit, scale in (("pen_max", "mm", 1000), ("edge_p99", "mm", 1000), ("root_in_max", "mm", 1000), ("corner_max", "", 1),
+        for k, unit, scale in (("pen_max", "mm", 1000), ("edge_p99", "mm", 1000), ("root_in_max", "mm", 1000), ("under_p95", "mm", 1000), ("under_frames", "share", 1), ("corner_max", "", 1),
                                ("shape_walk_deg", "deg", 1), ("teleport_jump", "mm", 1000),
                                ("stop_overshoot", "mm", 1000), ("stop_settle_s", "s", 1)):
-            print(f"| {g} | {k} {unit} | {ra.get(k, 0) * scale:.1f} | {rs.get(k, 0) * scale:.1f} |")
+            if k.startswith("under") and g != "cape":
+                continue
+            nd = 2 if unit == "share" else 1
+            print(f"| {g} | {k} {unit} | {ra.get(k, 0) * scale:.{nd}f} | {rs.get(k, 0) * scale:.{nd}f} |")
     print(f"| all | teleport, Reset: solver state - animated pose in that frame mm | "
           f"{S['afterflow_reset']['teleport_state'] * 1000:.2f} | - |")
     print(f"| all | teleport, Reset: shown pose - animated pose (colliders push) mm | "
