@@ -32,11 +32,11 @@ Default(library)
 if tests:
     tenv = core_env.Clone()
     tenv.Append(CPPDEFINES=["AF_CORE_TESTS"])
-    objs = [tenv.Object("build/tests/" + os.path.splitext(os.path.basename(str(s)))[0] + tenv["OBJSUFFIX"], s) for s in core_sources]
-    objs += [tenv.Object("build/tests/test_solver" + tenv["OBJSUFFIX"], "tests/core/test_solver.cpp")]
-    prog = tenv.Program("build/tests/af_core_tests", objs)
+    cobjs = [tenv.Object("build/tests/" + os.path.splitext(os.path.basename(str(s)))[0] + tenv["OBJSUFFIX"], s) for s in core_sources]
+    tobjs = [tenv.Object("build/tests/" + n + tenv["OBJSUFFIX"], "tests/core/" + n + ".cpp") for n in ("test_solver", "test_cloth")]
+    prog = tenv.Program("build/tests/af_core_tests", cobjs + tobjs)
     Default(prog)
-    bobjs = [o for o in objs[:-1]] + [tenv.Object("build/tests/bench_core" + tenv["OBJSUFFIX"], "tests/core/bench_core.cpp")]
+    bobjs = cobjs + [tenv.Object("build/tests/bench_core" + tenv["OBJSUFFIX"], "tests/core/bench_core.cpp")]
     bench = tenv.Program("build/tests/af_core_bench", bobjs)
     Default(bench)
     if ARGUMENTS.get("profile_core", "no") == "yes":
