@@ -61,6 +61,8 @@ void AFProfile::_bind_methods() {
 	AF_BIND_FLOAT(AFProfile, tether_slack, "-1,1,0.01")
 	AF_BIND_FLOAT(AFProfile, hoop_stretch, "0,2,0.01")
 	AF_BIND_FLOAT(AFProfile, shear_range, "0,1,0.01")
+	AF_BIND_FLOAT(AFProfile, cloth_damping, "0,0.2,0.001,suffix:s")
+	AF_BIND_FLOAT(AFProfile, hang_reference, "0,1,0.01")
 	AF_BIND_FLOAT(AFProfile, top_length, "0,1,0.001,or_greater,suffix:m")
 	AF_BIND_FLOAT(AFProfile, top_max_stretch, "0,1,0.01")
 	AF_BIND_FLOAT(AFProfile, twist_to_surface, "0,1,0.01")
@@ -78,7 +80,7 @@ void AFProfile::_bind_methods() {
 static const char *kProfileFloats[] = {
 	"stiffness", "drag", "gravity_scale", "radius", "angle_limit_degrees", "tether", "backstop", "wind_scale",
 	"weight", "mass", "friction", "stretch_compliance", "max_stretch", "link_compliance", "link_max_stretch",
-	"link_max_compress", "diagonal_compliance", "bend_compliance", "compress_compliance", "tether_slack", "hoop_stretch", "shear_range", "top_length", "top_max_stretch", "gravity_falloff", "follow_move", "follow_rotate", "max_move_speed",
+	"link_max_compress", "diagonal_compliance", "bend_compliance", "compress_compliance", "tether_slack", "hoop_stretch", "shear_range", "cloth_damping", "hang_reference", "top_length", "top_max_stretch", "gravity_falloff", "follow_move", "follow_rotate", "max_move_speed",
 	"max_rotate_speed_degrees", "max_particle_speed", "twist_to_surface"
 };
 static const char *kProfileCurves[] = {

@@ -61,18 +61,21 @@ struct Skirt {
 		gs.max_move_speed = 2.5f;
 		gs.max_rotate_speed = 240.0f * kPi / 180.0f;
 		gs.max_particle_speed = 6.0f;
+		gs.cloth_damping = 0.03f; // as the course rig (bench/afterflow_rig.json)
+		gs.hang_reference = 1.0f;
 		return gs;
 	}
 
 	void build(bool with_torso, bool with_legs, GroupSettings gs = settings()) {
 		sys.clear();
-		// the cloth at 480 Hz (two steps per 240 Hz system step): at 240 Hz the legs of a run left the
-		// hem inside a thigh by up to 20 mm for a frame
+		// the cloth at 960 Hz (four steps per 240 Hz system step): at 240 Hz the legs of a run left the
+		// hem inside a thigh by up to 20 mm for a frame; at 480 Hz the cloth's passes did not undo the
+		// stretch the contacts left over a raised thigh (1.3-1.4 at the front centre in a sprint)
 		if (std::getenv("AF_STEP_HZ")) {
 			sys.settings().step = 1.0f / float(std::atof(std::getenv("AF_STEP_HZ")));
 			sys.settings().max_substeps = 10;
 		}
-		gs.substeps = std::getenv("AF_CLOTH_SUBSTEPS") ? std::atoi(std::getenv("AF_CLOTH_SUBSTEPS")) : 2;
+		gs.substeps = std::getenv("AF_CLOTH_SUBSTEPS") ? std::atoi(std::getenv("AF_CLOTH_SUBSTEPS")) : 4;
 		gs.max_push_speed = std::getenv("AF_PUSHV") ? float(std::atof(std::getenv("AF_PUSHV"))) : 0.0f;
 		gs.backstop_enabled = backstop >= 0.0f;
 		group = sys.add_group(gs);
@@ -743,6 +746,8 @@ struct CourseSkirt {
 	Vec3 pel0, thigh0[2], calf0[2];
 	Quat align_t[2], align_c[2];
 	float max_distance = 0.30f, follow = 0.9f, sync = 1.0f;
+	float grow = 0.0f; // added to the radii of the body shapes (m): a perturbation of the course
+	Vec3 shift; // the whole course moved by this (m): a perturbation of the rounding
 	mutable int depth_at = -1, depth_col = -1;
 
 	void build() {
@@ -768,10 +773,10 @@ struct CourseSkirt {
 		gs.max_move_speed = 2.5f;
 		gs.max_rotate_speed = 240.0f * kPi / 180.0f;
 		gs.max_particle_speed = 6.0f;
-		gs.substeps = 2;
+		gs.substeps = std::getenv("AF_SUB") ? std::atoi(std::getenv("AF_SUB")) : 4; // (the override: exploring)
 		gs.max_push_speed = std::getenv("AF_PUSHV") ? float(std::atof(std::getenv("AF_PUSHV"))) : 0.0f;
-		gs.cloth_damping = std::getenv("AF_DAMP") ? float(std::atof(std::getenv("AF_DAMP"))) : 0.0f;
-		gs.hang_reference = std::getenv("AF_HANG") ? float(std::atof(std::getenv("AF_HANG"))) : 0.0f;
+		gs.cloth_damping = std::getenv("AF_DAMP") ? float(std::atof(std::getenv("AF_DAMP"))) : 0.03f;
+		gs.hang_reference = std::getenv("AF_HANG") ? float(std::atof(std::getenv("AF_HANG"))) : 1.0f;
 		gs.backstop_enabled = true;
 		group = sys.add_group(gs);
 		rest.clear();
@@ -786,7 +791,6 @@ struct CourseSkirt {
 			ColliderDesc d;
 			d.shape = v.sphere ? ColliderShape::Sphere : ColliderShape::Capsule;
 			d.cloth_side = v.radial ? ClothSide::Radial : ClothSide::Root;
-			const float grow = std::getenv("AF_GROW") ? float(std::atof(std::getenv("AF_GROW"))) : 0.0f; // exploring only
 			d.radius_a = v.ra + grow;
 			d.radius_b = v.rb + grow;
 			d.half_height = 0.5f * length(v3(v.b) - v3(v.a));
@@ -1033,9 +1037,15 @@ static std::map<std::string, PhaseStats> run_course(CourseSkirt &s, float until)
 	int stand_n = 0, last_win = 0;
 	std::vector<Vec3> last_pos, last_anim;
 	const bool trace = std::getenv("AF_TEST_VERBOSE") != nullptr;
+	// AF_POS_DUMP=<path>: every frame's particles as JSON (exploring: compare with the engine's frames)
+	FILE *dump = std::getenv("AF_POS_DUMP") ? std::fopen(std::getenv("AF_POS_DUMP"), "w") : nullptr;
+	if (dump != nullptr) {
+		std::fprintf(dump, "{\"frames\": [\n");
+	}
+	const Xform shift{ Quat(), s.shift };
 	for (int f = 0; f <= n; f++) {
 		const float t = f * dt;
-		s.input(crs.figure(t), blend_pose(crs.pose(t)));
+		s.input(shift * crs.figure(t), blend_pose(crs.pose(t)));
 		s.sys.advance(f == 0 ? 0.0f : dt);
 		Vec3 h[3], ha[3];
 		s.front_hem(h);
@@ -1049,7 +1059,7 @@ static std::map<std::string, PhaseStats> run_course(CourseSkirt &s, float until)
 		// the idle windows of scripts/run_bench.py (after the teleport and after the cut)
 		const int win = (t >= 13.4f - 1e-4f && t <= 14.1f + 1e-4f) ? 1 : ((t >= 14.35f - 1e-4f && t <= 15.1f + 1e-4f) ? 2 : 0);
 		{
-			const Xform inv = crs.figure(t).inverse();
+			const Xform inv = (shift * crs.figure(t)).inverse();
 			std::vector<Vec3> now(size_t(s.sys.particle_count())), anim(now.size());
 			for (int i = 0; i < s.sys.particle_count(); i++) {
 				now[size_t(i)] = inv * s.sys.output_position(i);
@@ -1074,6 +1084,21 @@ static std::map<std::string, PhaseStats> run_course(CourseSkirt &s, float until)
 			last_pos = now;
 			last_anim = anim;
 		}
+		if (dump != nullptr) {
+			// figure frame, shown and animated, column by column (bench/measure.gd --frames order)
+			const Xform inv = (shift * crs.figure(t)).inverse();
+			std::fprintf(dump, "%s{\"t\": %.6f, \"pos\": [", f == 0 ? "" : ",\n", t);
+			for (int i = 0; i < s.sys.particle_count(); i++) {
+				const Vec3 p = inv * s.sys.output_position(i);
+				std::fprintf(dump, "%s%.5f, %.5f, %.5f", i == 0 ? "" : ", ", p.x, p.y, p.z);
+			}
+			std::fprintf(dump, "], \"anim\": [");
+			for (int i = 0; i < s.sys.particle_count(); i++) {
+				const Vec3 p = inv * s.sys.anim_position(i);
+				std::fprintf(dump, "%s%.5f, %.5f, %.5f", i == 0 ? "" : ", ", p.x, p.y, p.z);
+			}
+			std::fprintf(dump, "]}");
+		}
 		PhaseStats &ps = res[course::label(t)];
 		ps.stretch.push_back(s.stretch());
 		const float d = s.depth();
@@ -1093,33 +1118,85 @@ static std::map<std::string, PhaseStats> run_course(CourseSkirt &s, float until)
 					s.depth_at / s.rows, s.depth_at % s.rows, figuredata::kSkirtVolumes[s.depth_col].name, h[0].z * 100.0f, h[1].z * 100.0f, h[2].z * 100.0f, stand[1].z * 100.0f, ha[1].z * 100.0f, s.sys.stats().pinched);
 		}
 	}
+	if (dump != nullptr) {
+		std::fprintf(dump, "]}\n");
+		std::fclose(dump);
+	}
 	return res;
 }
 
+// The course is chaotic (a change in the last bit of the input grows into a different swing within a
+// second; on the engine the same holds), so one run says little: the course is run with a fixed set of
+// small perturbations (the body shapes 0.5 and 1 mm thinner and thicker, the whole course moved by 1 to
+// 3 mm) and every one of them must pass.
+struct Perturbation {
+	float grow;
+	Vec3 shift;
+};
+static const Perturbation kPerturbations[] = {
+	{ 0.0f, Vec3() },
+	{ -0.001f, Vec3() },
+	{ -0.0005f, Vec3() },
+	{ 0.0005f, Vec3() },
+	{ 0.001f, Vec3() },
+	{ 0.0f, Vec3(0.001f, 0.0f, 0.0f) },
+	{ 0.0f, Vec3(0.0f, 0.0f, 0.002f) },
+	{ 0.0f, Vec3(0.003f, 0.0f, 0.003f) },
+};
+
 TEST_CASE("cloth stage 3: the course's run, stop and jump on the measuring figure" * doctest::may_fail()) {
-	CourseSkirt s;
-	if (std::getenv("AF_MAXD")) {
-		s.max_distance = float(std::atof(std::getenv("AF_MAXD")));
-	}
-	s.build();
-	const auto res = run_course(s, 15.2f);
-	{
-		double e = 0.0, ea = 0.0;
-		for (const char *w : { "idle window 1", "idle window 2" }) {
-			e += high_band_energy(res.at(w).speed, 60.0);
+	// AF_RUNS=<n>: only the first n of the perturbations (exploring)
+	const int runs = std::getenv("AF_RUNS") ? std::atoi(std::getenv("AF_RUNS")) : int(sizeof(kPerturbations) / sizeof(kPerturbations[0]));
+	std::map<std::string, std::vector<float>> worst; // per phase and measure, one value per run
+	const int only = std::getenv("AF_ONLY") ? std::atoi(std::getenv("AF_ONLY")) : -1; // exploring: one of them
+	for (int k = 0; k < runs; k++) {
+		if (only >= 0 && k != only) {
+			continue;
+		}
+		CourseSkirt s;
+		if (std::getenv("AF_MAXD")) {
+			s.max_distance = float(std::atof(std::getenv("AF_MAXD")));
+		}
+		s.grow = kPerturbations[k].grow;
+		s.shift = kPerturbations[k].shift;
+		s.build();
+		const auto res = run_course(s, 15.2f);
+		double e = 0.0, ea = 0.0, ew[2] = {};
+		for (int wi = 0; wi < 2; wi++) {
+			const char *w = wi == 0 ? "idle window 1" : "idle window 2";
+			ew[wi] = high_band_energy(res.at(w).speed, 60.0);
+			e += ew[wi];
 			ea += high_band_energy(res.at(w).anim_speed, 60.0);
 		}
-		MESSAGE("idle jitter of the skirt (>8 Hz energy over the animation's): ", e / std::max(1e-30, ea));
-		CHECK(e / std::max(1e-30, ea) <= 1.05); // scripts/run_bench.py idle_jitter_ratio
+		const float jitter = float(e / std::max(1e-30, ea));
+		worst["jitter"].push_back(jitter);
+		char jb[96];
+		std::snprintf(jb, sizeof(jb), "run %d: idle jitter %.2f (windows %.2f + %.2f)", k, jitter, ew[0] / std::max(1e-30, ea), ew[1] / std::max(1e-30, ea));
+		std::string line = jb;
+		for (const char *ph : { "walk", "turn", "run", "stop", "jump", "crouch" }) {
+			const PhaseStats &p = res.at(ph);
+			worst[std::string(ph) + " stretch"].push_back(p99(p.stretch));
+			worst[std::string(ph) + " back"].push_back(p.back);
+			worst[std::string(ph) + " ahead"].push_back(-p.ahead);
+			worst[std::string(ph) + " depth"].push_back(p.depth);
+			char buf[160];
+			std::snprintf(buf, sizeof(buf), " | %s %.2f %.1f/%.1f cm %.1f mm", ph, p99(p.stretch), p.back * 100.0f, p.ahead * 100.0f, p.depth * 1000.0f);
+			line += buf;
+		}
+		MESSAGE(line);
 	}
+	auto top = [&](const std::string &key) { return *std::max_element(worst[key].begin(), worst[key].end()); };
+	MESSAGE("worst of ", runs, " runs: idle jitter ", top("jitter"));
+	CHECK(top("jitter") <= 1.05f); // scripts/run_bench.py idle_jitter_ratio
 	for (const char *ph : { "walk", "turn", "run", "stop", "jump" }) {
-		const PhaseStats &p = res.at(ph);
-		MESSAGE(std::string(ph), ": stretch p99 ", p99(p.stretch), " depth ", p.depth * 1000.0f, " mm, front hem back ", p.back * 100.0f, " cm, ahead of the waist ", p.ahead * 100.0f, " cm");
-		CAPTURE(std::string(ph));
-		CHECK(p99(p.stretch) <= 1.3f);
-		CHECK(p.back <= 0.15f);
-		CHECK(p.ahead > 0.0f);
+		const std::string k(ph);
+		MESSAGE("worst of ", runs, " runs: ", k, ": stretch p99 ", top(k + " stretch"), ", front hem back ", top(k + " back") * 100.0f, " cm, ahead of the waist ", -top(k + " ahead") * 100.0f, " cm");
+		CAPTURE(k);
+		CHECK(top(k + " stretch") <= 1.3f);
+		CHECK(top(k + " back") <= 0.15f);
+		CHECK(-top(k + " ahead") > 0.0f);
 	}
+	MESSAGE("worst of ", runs, " runs: crouch (measured, not judged): stretch p99 ", top("crouch stretch"), ", depth ", top("crouch depth") * 1000.0f, " mm");
 }
 
 TEST_CASE("cloth stage 0: the course's sprint and jog clips") {

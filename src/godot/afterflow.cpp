@@ -59,6 +59,8 @@ void lerp_dynamics(af::GroupSettings &r, const af::GroupSettings &a, const af::G
 	r.tether_slack = lerpf(a.tether_slack, b.tether_slack, t);
 	r.hoop_stretch = lerpf(a.hoop_stretch, b.hoop_stretch, t);
 	r.shear_range = lerpf(a.shear_range, b.shear_range, t);
+	r.cloth_damping = lerpf(a.cloth_damping, b.cloth_damping, t);
+	r.hang_reference = lerpf(a.hang_reference, b.hang_reference, t);
 	r.top_length = lerpf(a.top_length, b.top_length, t);
 	r.top_max_stretch = lerpf(a.top_max_stretch, b.top_max_stretch, t);
 	r.gravity_falloff = lerpf(a.gravity_falloff, b.gravity_falloff, t);
@@ -433,6 +435,8 @@ void Afterflow::_sample_profile(const GroupMap &p_map, const Ref<AFProfile> &p_p
 	r_settings.tether_slack = pr->tether_slack;
 	r_settings.hoop_stretch = pr->hoop_stretch;
 	r_settings.shear_range = pr->shear_range;
+	r_settings.cloth_damping = pr->cloth_damping;
+	r_settings.hang_reference = pr->hang_reference;
 	r_settings.top_length = pr->top_length;
 	r_settings.top_max_stretch = pr->top_max_stretch;
 	r_settings.gravity_falloff = pr->gravity_falloff;

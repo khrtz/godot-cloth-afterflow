@@ -85,7 +85,8 @@ struct GroupSettings {
 	// steps of this group per system step (shorter steps for a cloth mesh without making the chains
 	// pay for them); 1 = the system's step
 	int substeps = 1;
-	// the most the shapes move a particle in a step beyond their own motion, as a speed (m/s); 0 = off
+	// the most the shapes move a particle in a step beyond their own motion, as a speed (m/s); 0 = off.
+	// Not for a cloth mesh (its contacts are constraints of its own solve)
 	float max_push_speed = 0.0f;
 	float hoop_stretch = 0.0f; // cloth mesh: across the rows, free up to this fraction (pleats opening)
 	float cloth_damping = 0.0f; // cloth mesh: damping time (s) of its soft constraints (XPBD eq. 26, af_cloth.h)
@@ -303,10 +304,9 @@ private:
 	void solve_stretch();     // chain segments: hard upper limit and the (near) rigid length
 	void solve_links(float h); // neighbouring chains: hard on stretching, soft on shrinking
 	void solve_bending(float h);
-	void solve_tether_backstop();
+	void solve_tether_backstop(bool cloth); // the groups with a cloth mesh, or the others
 	Vec3 cloth_side(int group, const Vec3 &root, const Vec3 &anim, const Vec3 &cur, const Collider &col, bool roots_only = false) const;
 	void collide_point_sided(int p, const Collider &col, const Vec3 &side, bool record);
-	void collide_cloth_points(const Chain &c, const Collider &col);
 	void solve_collisions(bool record_contacts);
 	void update_velocities(float h);
 	void solve_self_collisions();
@@ -326,7 +326,7 @@ private:
 	std::vector<Link> links_;
 	std::vector<Hinge> hinges_;
 	std::vector<Cloth> cloths_;
-	void solve_cloths(float h);
+	void solve_cloth(int gi, float h);
 	void cloth_output();
 	std::vector<Vec3> bind_;
 	bool bind_valid_ = false;
@@ -355,6 +355,7 @@ private:
 	std::vector<Vec3> link_lo_, link_hi_; // link bounds (both chains) for collision culling
 	std::vector<uint8_t> chain_edge_pushed_; // an edge collision moved a particle of the chain this pass
 	void collide_group(int g, bool points_only, bool record);
+	void chain_bounds(int g, Vec3 &group_lo, Vec3 &group_hi);
 
 	// bones (one per chain segment)
 	std::vector<Quat> anim_rot_prev_, anim_rot_cur_, out_rot_;
@@ -390,10 +391,31 @@ private:
 	void collide_capped(bool record);
 	void load_track(const Track &t);
 	// cloth meshes: the side of each round collider a particle was last seen outside on (per particle and
-	// collider) and the step it was seen; a particle found inside leaves on that side
+	// collider) and the frame it was seen; a particle found inside leaves on that side
 	std::vector<Vec3> side_mem_;
-	std::vector<int> side_step_;
+	std::vector<int> side_frame_;
+	int frame_count_ = 0;
 	bool remembered_side(int p, int ci, Vec3 &side) const;
+	// cloth meshes: contacts with the round shapes as one-sided constraints solved with the cloth's own
+	// (M. Macklin et al., "Small Steps in Physics Simulation", SCA 2019, Algorithm 1 and 4.2): made once
+	// a frame for every particle (and lattice edge) within reach of the shape in that frame, each a plane
+	// fixed to the shape (its outward normal chosen when the contact is made: the side the particle is
+	// on, or the side it belongs on when it is inside), C = n . (x - p) - radius >= 0, its multiplier
+	// kept through the passes of a step (lambda >= 0)
+	struct ClothContact {
+		int a = 0, b = -1; // the particle, or a lattice edge a -> b at s
+		float s = 0.0f;
+		int col = 0;
+		int group = 0;
+		Vec3 n_local, p_local; // the plane in the collider's frame: outward normal, a point on it
+		float lambda = 0.0f;
+	};
+	std::vector<ClothContact> contacts_;
+	void build_cloth_contacts(float dt);
+	void solve_cloth_contacts(int gi);
+	std::vector<int> contact_first_, contact_index_; // the point contacts of each particle
+	void contact_slide(int p, Vec3 &move) const;
+	void solve_cloth_group(int gi, float h, bool last);
 	// cloth meshes: particles pinched between two shapes (opposing normals: a skirt between thigh and
 	// belly) are carried with one of them (a limb rather than the body) and not solved while pinched
 	// (D. Baraff, A. Witkin, M. Kass, "Untangling Cloth", SIGGRAPH 2003, 4.2-4.4: flypapering)
@@ -401,7 +423,6 @@ private:
 	std::vector<Vec3> pinch_local_;
 	void carry_pinched();
 	void update_pinched();
-	bool cloth_edge_side(int a, int b, const Collider &col, Vec3 &side) const;
 	bool initialized_ = false;
 	bool reset_pending_ = true;
 	bool finalized_ = false;

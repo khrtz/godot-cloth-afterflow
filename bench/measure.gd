@@ -15,6 +15,7 @@ extends SceneTree
 ##   --no-colliders       no colliders at all
 ##   --set key=value      set a Afterflow property (repeatable)
 ##   --perf <n>           n figures side by side; reports the modifiers' time per frame
+##   --perturb <k>        run with perturbation k of bench/setups.gd PERTURBATIONS (shapes and position)
 
 const Figure := preload("res://bench/character.gd")
 const Setups := preload("res://bench/setups.gd")
@@ -77,6 +78,9 @@ func _initialize() -> void:
 			"--perf":
 				i += 1
 				perf = int(a[i])
+			"--perturb":
+				i += 1
+				opts["perturb"] = int(a[i])
 		i += 1
 	opts["set"] = sets
 	for k in perf:
@@ -115,6 +119,7 @@ func _make_figure(k: int, measured: bool) -> void:
 	drv.fig = fig
 	drv.idle_only = opts.get("idle", 0.0)
 	drv.still = opts.get("still", false)
+	drv.shift = Setups.PERTURBATIONS[int(opts.get("perturb", 0))][1]
 	drv.feeder = feeder
 	if opts.has("manual"):
 		drv.manual = true

@@ -16,6 +16,18 @@ const GROUP_VOLUMES := {
 	"hair": ["torso", "flank_l", "flank_r", "shoulders", "neck", "upperarm_l", "upperarm_r"],
 	"cape": ["torso", "flank_l", "flank_r", "shoulders", "waist", "hips", "thigh_l", "thigh_r", "shin_l", "shin_r", "upperarm_l", "upperarm_r", "forearm_l", "forearm_r"],
 }
+## Small perturbations of the course (the solver is chaotic: one run says little): [collider radius
+## change (m), figure offset (m)]; the same set as tests/core/test_cloth.cpp kPerturbations.
+const PERTURBATIONS := [
+	[0.0, Vector3.ZERO],
+	[-0.001, Vector3.ZERO],
+	[-0.0005, Vector3.ZERO],
+	[0.0005, Vector3.ZERO],
+	[0.001, Vector3.ZERO],
+	[0.0, Vector3(0.001, 0.0, 0.0)],
+	[0.0, Vector3(0.0, 0.0, 0.002)],
+	[0.0, Vector3(0.003, 0.0, 0.003)],
+]
 ## Shapes of the body under the cloth (pushed out from the cloth's axis); the limbs push to the
 ## side the cloth hangs from.
 const RADIAL := ["hips", "waist", "torso", "flank_l", "flank_r", "shoulders", "neck", "head"]
@@ -71,15 +83,16 @@ static func build_afterflow(fig, opts := {}) -> Node:
 		c.layer = LAYER[v["name"]]
 		if v["name"] in RADIAL:
 			c.cloth_side = 1   # body under the cloth: out from the group's axis
+		var grow: float = PERTURBATIONS[int(opts.get("perturb", 0))][0]
 		if v["shape"] == "sphere":
 			c.shape = 0
-			c.radius = v["ra"]
+			c.radius = v["ra"] + grow
 			c.offset = Transform3D(Basis(), v["a"])
 		else:
 			var co := capsule_offset(v)
 			c.shape = 1
-			c.radius = v["ra"]
-			c.radius_end = v["rb"]
+			c.radius = v["ra"] + grow
+			c.radius_end = v["rb"] + grow
 			c.height = float(co[1]) + 2.0 * maxf(v["ra"], v["rb"])
 			c.offset = co[0]
 		cols.append(c)

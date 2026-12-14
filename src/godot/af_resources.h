@@ -79,6 +79,8 @@ public:
 	AF_FLOAT(tether_slack, 0.1f) // cloth mesh: room over the geodesic rest distance from the fixed row; < 0 = off
 	AF_FLOAT(hoop_stretch, 0.0f) // cloth mesh: edges across the rows are free up to this fraction over their rest length (pleats opening)
 	AF_FLOAT(shear_range, 0.0f) // cloth mesh: diagonals are free within this fraction of their rest length
+	AF_FLOAT(cloth_damping, 0.0f) // cloth mesh: damping time (s) of its soft constraints (XPBD eq. 26)
+	AF_FLOAT(hang_reference, 0.0f) // cloth mesh (ring): 0 = the animated lattice as the reference, 1 = hung from its waistband by gravity
 	AF_FLOAT(gravity_falloff, 0.0f)
 	AF_FLOAT(follow_move, 0.6f)
 	AF_FLOAT(follow_rotate, 0.6f)

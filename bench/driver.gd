@@ -16,6 +16,7 @@ var manual_fps := 60.0
 var jitter := 0.0
 var idle_only := 0.0   # > 0: stand in place for this long (s) instead of the course, the idle clip playing
 var still := false     # with idle_only: hold the first idle pose (no clip motion at all)
+var shift := Vector3.ZERO   # the whole course moved by this (a perturbation, bench/setups.gd PERTURBATIONS)
 var _seed := 12345
 var _first := true
 
@@ -47,7 +48,7 @@ func _process(delta: float) -> void:
 		fig.rotation = Vector3(0, course.heading(0.0), 0)
 		fig.set_clip_pose([["Idle_Loop", 0.0 if still else fposmod(t, 2.5), 1.0]], Vector3.ZERO)
 	else:
-		fig.position = course.position(t)
+		fig.position = course.position(t) + shift
 		fig.rotation = Vector3(0, course.heading(t), 0)
 		var pose: Dictionary = course.pose(t)
 		fig.set_clip_pose(pose["blend"], pose["lift"])

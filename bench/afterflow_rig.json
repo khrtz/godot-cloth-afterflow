@@ -66,10 +66,12 @@
     "max_particle_speed": 6.0,
     "hoop_stretch": 0.0,
     "shear_range": 0.0,
+    "cloth_damping": 0.03,
+    "hang_reference": 1.0,
     "top_length": 0.0,
     "top_max_stretch": 0.1
    },
-   "substeps": 2
+   "substeps": 4
   },
   {
    "name": "hair",
