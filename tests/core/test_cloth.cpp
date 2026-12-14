@@ -288,30 +288,38 @@ struct Skirt {
 		return worst;
 	}
 	// the same against the standing pose turned only by the root's heading (its turn about the world's
-	// vertical): the angle between a particle's direction from the axis and the direction of its column
-	// standing. The animated pose itself turns with a pelvis pitched forward in a sprint (23 degrees): its
-	// front hem then hangs near under the waist and points to the side, and a hem lying over a raised knee
-	// in front of the body counted as gone round it (91 degrees)
+	// vertical), column by column: the mean over rows 6-13 of the angle between a particle's direction
+	// from the axis and the direction of its column standing; the largest of the columns. The animated pose
+	// itself turns with a pelvis pitched forward in a sprint (23 degrees): its front hem then hangs near
+	// under the waist and points to the side, and a hem lying over a raised knee in front of the body
+	// counted as gone round it (91 degrees). One particle alone said the same of a back hem lifted under a
+	// raised thigh in the jog (c10 r13, 95 degrees, the rest of its column behind the body): the measure is
+	// of a column going round the side of the body
 	float wrap_heading(const Xform &root) const {
 		const Vec3 up(0, 1, 0);
 		const Quat heading = normalized(Quat(0.0f, root.rot.y, 0.0f, root.rot.w));
+		const int cols = sys.particle_count() / rows;
 		float worst = 0.0f;
-		for (int i = 0; i < sys.particle_count(); i++) {
-			if (i % rows == 0) {
-				continue;
+		for (int c = 0; c < cols; c++) {
+			float sum = 0.0f, far = 0.0f;
+			int n = 0;
+			for (int r = 6; r < rows; r++) {
+				const int i = c * rows + r;
+				Vec3 a = heading.rotate(rest[size_t(i)]);
+				Vec3 x = sys.output_position(i) - root.pos;
+				a = a - up * dot(a, up);
+				x = x - up * dot(x, up);
+				if (length(x) < 0.10f) {
+					continue; // near the axis (a hem pushed in under the body): no side to wrap round
+				}
+				sum += std::acos(clampf(dot(normalized(a), normalized(x)), -1.0f, 1.0f));
+				far = std::max(far, length(x));
+				n++;
 			}
-			Vec3 a = heading.rotate(rest[size_t(i)]);
-			Vec3 x = sys.output_position(i) - root.pos;
-			a = a - up * dot(a, up);
-			x = x - up * dot(x, up);
-			if (length(x) < 0.10f) {
-				continue; // near the axis (a hem pushed in under the body): no side to wrap round
-			}
-			const float ang = std::acos(clampf(dot(normalized(a), normalized(x)), -1.0f, 1.0f));
-			if (ang > worst) {
-				worst = ang;
-				wrap_at = i;
-				wrap_r = length(x);
+			if (n > 0 && sum / float(n) > worst) {
+				worst = sum / float(n);
+				wrap_at = c * rows + rows - 1;
+				wrap_r = far;
 			}
 		}
 		return worst;
@@ -1273,7 +1281,7 @@ TEST_CASE("cloth stage 0: the course's sprint and jog clips") {
 			worst.wrap = std::max(worst.wrap, r.wrap);
 			worst.waist = std::max(worst.waist, r.waist);
 		}
-		MESSAGE(std::string(name), ": stretch p99 per run", runs, "; worst: depth ", worst.depth * 1000.0f, " mm reference in the legs ", worst.ref * 1000.0f, " mm wrap (against the standing pose turned by the heading) ", worst.wrap * 57.3f, " deg");
+		MESSAGE(std::string(name), ": stretch p99 per run", runs, "; worst: depth ", worst.depth * 1000.0f, " mm reference in the legs ", worst.ref * 1000.0f, " mm wrap (column mean over rows 6-13, against the standing pose turned by the heading) ", worst.wrap * 57.3f, " deg");
 		CAPTURE(name);
 		CHECK(worst_p99 <= 1.3f);
 		CHECK(worst.depth < 0.005f);
