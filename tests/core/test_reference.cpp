@@ -35,6 +35,7 @@ struct FigureReference {
 
 	FigureReference() {
 		rs.toward_rest_place = std::getenv("AF_REF_TOWARD") != nullptr; // exploring
+		rs.closure_cap = std::getenv("AF_REF_CLOSURE") ? float(std::atof(std::getenv("AF_REF_CLOSURE"))) * kPi / 180.0f : 0.0f; // exploring
 		std::vector<float> open;
 		for (int i = 0; i < cols * rows; i++) {
 			rest.push_back(v3(figuredata::kSkirtRest[i]));

@@ -369,6 +369,21 @@ void Reference::update(const Xform &frame, const Vec3 *roots, const RefShape *sh
 				start = std::atan2(dot(to, v), dot(to, u));
 			}
 			theta_[i] = swing_out(o, len_[i], u, v, start, int(i), shapes, s);
+			if (s.closure_cap > 0.0f) {
+				// exploring: the segment also goes over any shape it meets further out, up to closure_cap
+				float th = theta_[i];
+				const float L = std::max(len_[i], 1e-6f);
+				for (int k = 0; k < s.max_steps && th < s.closure_cap; k++) {
+					const Vec3 p = o + (u * std::cos(th) + v * std::sin(th)) * L;
+					const float d = clearance(p, int(i), shapes, s);
+					if (d < 0.0f) {
+						th = swing_out(o, len_[i], u, v, th, int(i), shapes, s);
+						theta_[i] = th;
+						continue;
+					}
+					th += std::max(d / L, s.min_step);
+				}
+			}
 			x_[i] = place(c, r, theta_[i], u);
 		}
 		// 4. the row's hoops and diagonals, measured
