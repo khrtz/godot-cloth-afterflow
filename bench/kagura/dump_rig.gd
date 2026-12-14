@@ -26,9 +26,15 @@ func _initialize() -> void:
 	var meshes := []
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		var mats := []
+		var tex := []
 		for s in mi.mesh.get_surface_count():
-			mats.append(mi.get_surface_override_material(s).resource_name)
-		meshes.append({"name": String(mi.name), "materials": mats, "aabb": str(mi.mesh.get_aabb())})
+			var m: StandardMaterial3D = mi.get_surface_override_material(s)
+			mats.append(m.resource_name)
+			tex.append(str(m.albedo_texture.get_size()) if m.albedo_texture else "colour " + m.albedo_color.to_html(false))
+		var skin_bones: int = mi.skin.get_bind_count() if mi.skin else 0
+		meshes.append({"name": String(mi.name), "materials": mats, "albedo": tex, "skin_binds": skin_bones,
+			"vertices": (mi.mesh as ArrayMesh).surface_get_array_len(0), "aabb": str(mi.mesh.get_aabb())})
+		print("[dump] mesh %s: %s %s, skin binds %d" % [mi.name, mats, tex, skin_bones])
 	_write_json("rig.json", {"bones": bones, "meshes": meshes, "skeleton_transform": _xf(sk.transform)})
 
 	var dance := Kagura.load_fbx(Kagura.DANCE)
