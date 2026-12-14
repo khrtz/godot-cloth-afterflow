@@ -234,7 +234,7 @@ struct Skirt {
 				if (i % rows == 0) {
 					continue; // the waistband is animated
 				}
-				const Vec3 x = animated ? const_cast<System &>(sys).anim_position(i) : sys.output_position(i);
+				const Vec3 x = animated ? sys.reference_position(i) : sys.output_position(i);
 				const float t = closest_t_on_segment(a, b, x);
 				const float dd = rad - length(x - lerp(a, b, t));
 				if (dd > worst) {
@@ -247,9 +247,11 @@ struct Skirt {
 		return worst;
 	}
 	// how far round the body the cloth went: the largest angle (rad) between a particle's direction
-	// from the root's axis and its animated one, square to the axis (rows >= 1)
+	// from the axis and its animated one, square to the axis (rows >= 1).
+	// The axis is the world's vertical through the root (the waist): a pelvis tilted forward in a sprint
+	// brings the hanging back hem near its own axis, where the angle round it says nothing.
 	float wrap(const Xform &root) const {
-		const Vec3 up = root.rot.rotate(Vec3(0, 1, 0));
+		const Vec3 up(0, 1, 0);
 		float worst = 0.0f;
 		for (int i = 0; i < sys.particle_count(); i++) {
 			if (i % rows == 0) {
@@ -505,9 +507,9 @@ static ClipResult run_clip(Skirt &s, const char *name, float v, float seconds) {
 		res.ref = std::max(res.ref, s.ref_depth());
 		res.wrap = std::max(res.wrap, s.wrap(root));
 		res.waist = std::max(res.waist, s.waist_dev());
-		if (trace && (f % 6 == 0 || d > 0.0f)) {
-			std::printf("t %.2f stretch %.2f depth %5.1f mm (c%d r%d col %d) ref %5.1f mm wrap %5.1f deg\n", t, s.stretch(), d * 1000.0f,
-					s.depth_at / s.rows, s.depth_at % s.rows, s.depth_col, s.ref_depth() * 1000.0f, s.wrap(root) * 57.3f);
+		if (trace && (f % 6 == 0 || d > 0.0f || s.wrap(root) > 1.4f)) {
+			std::printf("t %.2f stretch %.2f depth %5.1f mm (c%d r%d col %d) ref %5.1f mm wrap %5.1f deg at c%d r%d rad %.3f\n", t, s.stretch(), d * 1000.0f,
+					s.depth_at / s.rows, s.depth_at % s.rows, s.depth_col, s.ref_depth() * 1000.0f, s.wrap(root) * 57.3f, s.wrap_at / s.rows, s.wrap_at % s.rows, s.wrap_r);
 		}
 	}
 	return res;

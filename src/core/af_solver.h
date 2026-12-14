@@ -206,6 +206,8 @@ public:
 
 	// ----- per-frame input (current frame; the previous frame is kept internally) -----
 	Vec3 &anim_position(int particle) { return anim_cur_[particle]; } // world space
+	// the animated place the last step used (a cloth mesh's is held outside the limbs), world space
+	const Vec3 &reference_position(int particle) const { return anim_step_[size_t(particle)]; }
 	// the lattice at rest (world scale, any frame): with it the links keep the rest distances between
 	// neighbouring chains, not the animated ones (which leg sync stretches); set after finalize()
 	Vec3 &bind_position(int particle) { return bind_[particle]; }
@@ -371,6 +373,11 @@ private:
 	bool particle_on(size_t i) const { return group_on_[size_t(chains_[size_t(particle_chain_[i])].group)] != 0; }
 	void save_track(Track &t) const;
 	float reference_clearance(const Group &g, const Vec3 &x) const;
+	// cloth meshes: the side of each limb each particle's animated place is held on (limb frame)
+	std::vector<Vec3> ref_dir_;
+	bool ref_captured_ = false;
+	void capture_reference_sides();
+	void project_reference();
 	void load_track(const Track &t);
 	// cloth meshes: the side of each round collider a particle was last seen outside on (per particle and
 	// collider) and the step it was seen; a particle found inside leaves on that side

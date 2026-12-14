@@ -271,6 +271,7 @@ void System::finalize() {
 	side_mem_.assign(cloths_.empty() ? 0 : n * colliders_.size(), Vec3());
 	side_step_.assign(side_mem_.size(), -100);
 	initialized_ = false;
+	ref_captured_ = false;
 	reset_pending_ = true;
 	accumulator_ = 0.0;
 	finalized_ = true;
@@ -291,6 +292,9 @@ void System::snap_to_animation() {
 	for (Collider &c : colliders_) {
 		c.prev = c.cur;
 		c.last = c.cur;
+	}
+	if (!ref_captured_) {
+		capture_reference_sides();
 	}
 	for (Group &g : groups_) {
 		g.backstop_prev = g.backstop_cur;
@@ -510,6 +514,9 @@ void System::substep(float s0, float s1, float h) {
 		c.step1 = c1 * interpolate(c.prev_l, c.cur_l, s1);
 		prepare_collider(c);
 	}
+	if (ref_captured_ && !ref_dir_.empty()) {
+		project_reference();
+	}
 	for (Group &g : groups_) {
 		g.backstop_step = c1 * interpolate(ip * g.backstop_prev, ic * g.backstop_cur, s1);
 		g.axis_o = g.backstop_step.pos;
@@ -558,9 +565,13 @@ void System::substep(float s0, float s1, float h) {
 		}
 		AF_PROF(2);
 		solve_collisions(it == iters - 1);
-		// cloth meshes end on their own constraints: where a pose leaves no room for the cloth (a
-		// thigh lifted into the skirt) a few millimetres inside the shape show less than torn triangles
-		solve_cloths(h);
+		// cloth meshes: their own constraints once more, then the shapes last (a step that ended on the
+		// cloth left the front of a skirt 6-10 mm inside a thigh raised in a sprint, one that ended on
+		// the shapes without it stretched the cloth to 1.4-2.0)
+		if (!cloths_.empty()) {
+			solve_cloths(h);
+			solve_collisions(false);
+		}
 		collide_layers();
 	}
 	AF_PROF(3);
@@ -955,6 +966,102 @@ void System::solve_links(float h) {
 		const Vec3 nrm = d / len;
 		x_[l.a] += nrm * (w_[l.a] * dl);
 		x_[l.b] -= nrm * (w_[l.b] * dl);
+	}
+}
+
+// The limbs a cloth's animated place is held outside of: round colliders the group collides with
+// that are not the body under it (Radial).
+static bool reference_limb(const GroupSettings &gs, const ColliderDesc &d) {
+	return d.enabled && (gs.collision_mask & d.layer) != 0 && d.cloth_side != ClothSide::Radial &&
+			(d.shape == ColliderShape::Capsule || d.shape == ColliderShape::Sphere);
+}
+
+// For each particle of a cloth mesh and each limb: the side of the limb its animated place is on in
+// the first pose (the limb's frame; square to a capsule's axis). An animated place that the pose
+// later puts inside the limb (a lattice that follows a raised thigh only in part) is moved out to
+// that side, so the reference drapes over the limb the way the cloth does.
+void System::capture_reference_sides() {
+	ref_captured_ = true;
+	ref_dir_.assign(cloths_.empty() ? 0 : x_.size() * colliders_.size(), Vec3());
+	if (ref_dir_.empty()) {
+		return;
+	}
+	for (const Group &g : groups_) {
+		if (g.cloth < 0) {
+			continue;
+		}
+		for (size_t ci = 0; ci < colliders_.size(); ci++) {
+			const Collider &col = colliders_[ci];
+			if (!reference_limb(g.settings, col.desc)) {
+				continue;
+			}
+			const float hh = col.desc.shape == ColliderShape::Capsule ? col.desc.half_height : 0.0f;
+			const Vec3 a = col.cur * Vec3(0, -hh, 0), b = col.cur * Vec3(0, hh, 0);
+			const Vec3 axis = normalized(b - a, Vec3());
+			const Quat inv = col.cur.rot.inverse();
+			for (int k = 0; k < g.chain_count; k++) {
+				const Chain &c = chains_[g.first_chain + k];
+				for (int j = 1; j < c.count; j++) {
+					const int p = c.first_particle + j;
+					const Vec3 &x = anim_cur_[p];
+					const float t = closest_t_on_segment(a, b, x);
+					Vec3 d = x - lerp(a, b, t);
+					if (t > 0.0f && t < 1.0f) {
+						d = d - axis * dot(d, axis);
+					}
+					ref_dir_[size_t(p) * colliders_.size() + ci] = inv.rotate(normalized(d, Vec3()));
+				}
+			}
+		}
+	}
+}
+
+void System::project_reference() {
+	const size_t nc = colliders_.size();
+	for (const Group &g : groups_) {
+		if (g.cloth < 0) {
+			continue;
+		}
+		for (size_t ci = 0; ci < nc; ci++) {
+			const Collider &col = colliders_[ci];
+			if (!reference_limb(g.settings, col.desc)) {
+				continue;
+			}
+			const bool capsule = col.desc.shape == ColliderShape::Capsule;
+			const Vec3 axis = capsule ? normalized(col.b1 - col.a1, Vec3()) : Vec3();
+			for (int k = 0; k < g.chain_count; k++) {
+				const Chain &c = chains_[g.first_chain + k];
+				for (int j = 1; j < c.count; j++) {
+					const int p = c.first_particle + j;
+					Vec3 &x = anim_step_[p];
+					const float t = closest_t_on_segment(col.a1, col.b1, x);
+					const float R = col.desc.radius_a + (col.rb - col.desc.radius_a) * t + params_[p].radius;
+					const Vec3 q = lerp(col.a1, col.b1, t);
+					Vec3 d = x - q;
+					const bool beside = capsule && t > 0.0f && t < 1.0f;
+					const Vec3 along = beside ? axis * dot(d, axis) : Vec3();
+					d = d - along;
+					if (length_sq(d) >= R * R) {
+						continue;
+					}
+					Vec3 side = col.step1.rot.rotate(ref_dir_[size_t(p) * nc + ci]);
+					if (beside) {
+						side = side - axis * dot(side, axis);
+					}
+					side = normalized(side, Vec3());
+					if (length_sq(side) <= 0.0f) {
+						continue;
+					}
+					// out along the side, keeping the part of the offset across it
+					const Vec3 across = d - side * dot(d, side);
+					const float a2 = length_sq(across);
+					if (a2 >= R * R) {
+						continue;
+					}
+					x = q + along + across + side * std::sqrt(R * R - a2);
+				}
+			}
+		}
 	}
 }
 
