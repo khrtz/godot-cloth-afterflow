@@ -19,6 +19,10 @@ Output (all in Godot axes, metres):
              prefab's order), with stiffnessForce, dragForce, springForce, radius, angle limits, the
              pivot (bone and local transform), lengthLimitTargets, collider names, and which manager
              updates it
+  scene:     what the demo scene (Scenes/UnityChanKAGURA.unity, the scene the dance plays in) changes on
+             its instance of the prefab: the bones whose local rotation it overrides (seven skirt bones
+             above the springs, 2 to 13 degrees: DB_Skirt_A_00, B_01, C_01 on both sides and F_01_C) and where it puts
+             the figure's root. A spring bone's override would replace its local_rotation above.
 """
 
 import argparse
@@ -38,6 +42,8 @@ GUIDS = {
     "a8e7256f2aaf05e47be7fdfced84d489": "SpringPanelCollider",
 }
 HEAD = re.compile(r"^--- !u!(\d+) &(-?\d+)")
+PREFAB_GUID = "a881586b0ffb71a418581c62daf3d031"   # Prefabs/UnityChanKAGURA.prefab (from its .meta)
+MOD = re.compile(r"- target: \{fileID: (-?\d+), guid: (\w+),\s*type: \d+\}\s*propertyPath: (\S+)\s*value: ?(.*)\n")
 
 
 def parse(path):
@@ -271,9 +277,14 @@ def main():
         del b["order"]
     for m in managers:
         del m["id"]
+    scene = read_scene(os.path.join(a.data, "src", "Scenes", "UnityChanKAGURA.unity"), tf, name_of_tf, parent, rest)
+    for b in bones:
+        if b["name"] in scene["local_rotations"]:
+            b["local_rotation"] = scene["local_rotations"].pop(b["name"])
+            b["scene_override"] = True
     out = {"source": "Prefabs/UnityChanKAGURA.prefab (UnityChanKAGURA 1.0.4); (c) Unity Technologies Japan/UCL",
            "axes": "Godot (Unity x mirrored)", "mirror_check": {"bones": nb, "worst_position_m": worst_p, "worst_rotation_deg": worst_q},
-           "managers": managers, "colliders": sorted(colliders.values(), key=lambda c: c["name"]), "bones": bones}
+           "managers": managers, "colliders": sorted(colliders.values(), key=lambda c: c["name"]), "bones": bones, "scene": scene}
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)
@@ -284,6 +295,63 @@ def main():
           f" length limits {sum(1 for b in bones if b['lengthLimitTargets'])}")
     print(f"[prefab] managers per bone: {sorted({tuple(b['managers']) for b in bones})}")
     print(f"[prefab] colliders {len(colliders)} (used {len(used)}): " + ", ".join(f"{c['name']}<{c['kind']}>@{c['bone']}" for c in sorted(colliders.values(), key=lambda c: c['name'])))
+
+
+def read_scene(path, tf, name_of_tf, parent, rest):
+    """The demo scene's overrides on its KAGURA instance (transforms only; it overrides no SpringBone
+    setting) and the world position of the instance's root."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    docs = re.split(r"\n(?=--- !u!)", text)
+    inst = [d for d in docs if d.startswith("--- !u!1001 ") and f"m_SourcePrefab: {{fileID: 100100000, guid: {PREFAB_GUID}" in d]
+    if len(inst) != 1:
+        raise SystemExit(f"[scene] expected one instance of the prefab, found {len(inst)}")
+    d = inst[0]
+    mods = [m for m in MOD.findall(d) if m[1] == PREFAB_GUID]
+    props = {}
+    other = set()
+    for fid, _, prop, val in mods:
+        if fid in tf and prop.startswith(("m_LocalRotation.", "m_LocalPosition.")):
+            props.setdefault((fid, prop[:-2]), {})[prop[-1]] = float(val)
+        else:
+            other.add(prop.split(".")[0])
+    rots = {}
+    angles = {}
+    root_local = None
+    for (fid, prop), comp in props.items():
+        name = name_of_tf[fid]
+        full = {**{k: float(v) for k, v in tf[fid][prop].items()}, **comp}
+        if parent[fid] not in tf:   # the prefab's root: placed by the scene
+            if prop == "m_LocalPosition":
+                root_local = full
+            continue
+        if prop != "m_LocalRotation" or name not in rest:
+            other.add(f"{name}.{prop}")
+            continue
+        q = g_rot(full)
+        n = math.sqrt(sum(x * x for x in q))
+        rots[name] = [x / n for x in q]
+        p0 = g_rot(tf[fid][prop])
+        dot = abs(sum(x * y for x, y in zip(rots[name], p0)))
+        angles[name] = round(math.degrees(2 * math.acos(min(1.0, dot))), 2)
+    # the root's world position: the instance root under its scene parents (Unity axes)
+    sdocs = {}
+    for dd in docs:
+        m = HEAD.match(dd)
+        if m and m.group(1) == "4":
+            sdocs[m.group(2)] = fields(dd.split("\n")[1:])
+    par = re.search(r"m_TransformParent: \{fileID: (-?\d+)\}", d).group(1)
+    P = [float(root_local[k]) for k in "xyz"] if root_local else [0.0, 0.0, 0.0]
+    while par in sdocs:
+        t = sdocs[par]
+        lq = [float(t["m_LocalRotation"][k]) for k in "xyzw"]
+        lp = [float(t["m_LocalPosition"][k]) for k in "xyz"]
+        P = _add(lp, _rot(lq, P))
+        par = str(t["m_Father"]["fileID"])
+    print(f"[scene] the instance's root at {P} (Unity world); local rotations overridden on {len(rots)} bones: "
+          + ", ".join(f"{n} {a} deg" for n, a in sorted(angles.items())) + f"; other overrides: {sorted(other)}")
+    return {"source": "Scenes/UnityChanKAGURA.unity (UnityChanKAGURA 1.0.4)", "root_world_position": g_pos({"x": P[0], "y": P[1], "z": P[2]}),
+            "local_rotations": rots, "angle_from_prefab_deg": angles, "other_overrides": sorted(other)}
 
 
 def _add(a, b):

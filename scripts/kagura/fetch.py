@@ -11,8 +11,9 @@ in the same place.
 Layout of the destination:
 
     dl/UnityChanKAGURA_URP-release-1.0.4.zip   the release (checked by size and SHA-256)
-    src/Models, src/Prefabs, src/Animation, src/License
-                                               from Assets/UnityChanKAGURA of the release
+    src/Models, src/Prefabs, src/Animation, src/License, src/Scenes/UnityChanKAGURA.unity
+                                               from Assets/UnityChanKAGURA of the release (the scene for
+                                               the overrides it puts on the prefab: read_prefab.py)
     springbone/                                UnityChanSpringBone 1.1 (MIT) shipped in the release:
                                                the source of the baseline port (bench/kagura/spring_bone.gd)
     FETCHED.json                               where and when it came from
@@ -46,6 +47,7 @@ PARTS = {  # zip prefix -> destination folder (relative to --dest)
     TOP + "Assets/UnityChanKAGURA/Prefabs/": "src/Prefabs/",
     TOP + "Assets/UnityChanKAGURA/Animation/": "src/Animation/",
     TOP + "Assets/UnityChanKAGURA/License/": "src/License/",
+    TOP + "Assets/UnityChanKAGURA/Scenes/UnityChanKAGURA.unity": "src/Scenes/UnityChanKAGURA.unity",
     TOP + "Packages/UnityChanSpringBone-release-1.1/Runtime/": "springbone/Runtime/",
     TOP + "Packages/UnityChanSpringBone-release-1.1/LICENSE": "springbone/LICENSE",
     TOP + "Packages/UnityChanSpringBone-release-1.1/README.md": "springbone/README.md",
@@ -147,7 +149,8 @@ def main():
         shutil.rmtree(os.path.join(dest, sub), ignore_errors=True)
     n = extract(zpath, dest)
     for need in ("src/Models/FBX/UnityCHanKAGURA.fbx", "src/Prefabs/UnityChanKAGURA.prefab",
-                 "src/Animation/UC01_001_UniteInTheSky -WA-.fbx", "springbone/Runtime/SpringBone.cs"):
+                 "src/Animation/UC01_001_UniteInTheSky -WA-.fbx", "src/Scenes/UnityChanKAGURA.unity",
+                 "springbone/Runtime/SpringBone.cs"):
         if not os.path.isfile(os.path.join(dest, need)):
             raise SystemExit(f"[fetch] missing after unpacking: {need}")
     with open(stamp, "w", encoding="utf-8") as f:
