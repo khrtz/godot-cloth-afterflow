@@ -107,6 +107,7 @@ ARM_FORWARD_DEG = 6.0
 SKIRT_COLUMNS, SKIRT_SEGMENTS = 24, 9
 SKIRT_CLEAR = 0.025          # rest joints this far outside the shapes the skirt's reference is built round
                              # (its margin: 15 mm particle radius + up to 5 mm sag)
+SKIRT_STAND_SLACK = 0.004    # more than SKIRT_CLEAR round the standing legs: the radius is smoothed after
 SKIRT_LEAF = 0.012           # the hem row's bones point this far on down (Godot needs no tails; Blender does)
 # the waistband above the hip bones: with the roots (fixed to the pelvis) lower, a thigh lifted in a
 # sprint or a jump reaches them (measured over the course: 9 cm higher keeps them out of the thigh
@@ -430,6 +431,38 @@ def bin_angle(nb):
     return -math.pi + (np.arange(nb) + 0.5) * 2 * math.pi / nb
 
 
+def convex_radius(r, ang):
+    """The radius per angle of the convex hull of the outline r(ang) (round the origin)."""
+    P = np.stack([r * np.cos(ang), r * np.sin(ang)], axis=1)
+    order = np.lexsort((P[:, 1], P[:, 0]))
+    pts = P[order]
+
+    def half(seq):
+        h = []
+        for p in seq:
+            while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (p[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0]) <= 0:
+                h.pop()
+            h.append(p)
+        return h
+    hull = np.array(half(pts)[:-1] + half(pts[::-1])[:-1])  # counter-clockwise
+    out = np.zeros(len(ang))
+    for k, a in enumerate(ang):
+        d = np.array([math.cos(a), math.sin(a)])
+        best = 0.0
+        for i in range(len(hull)):
+            p, q = hull[i], hull[(i + 1) % len(hull)]
+            e = q - p
+            den = d[0] * e[1] - d[1] * e[0]
+            if abs(den) < 1e-12:
+                continue
+            t = (p[0] * e[1] - p[1] * e[0]) / den  # the ray's length to the edge's line
+            u = (p[0] * d[1] - p[1] * d[0]) / den  # where on the edge
+            if t > 0.0 and -1e-9 <= u <= 1.0 + 1e-9:
+                best = max(best, t)
+        out[k] = best
+    return out
+
+
 def sample_circ(a, ang):
     nb = len(a)
     f = ((ang + math.pi) / (2 * math.pi)) * nb - 0.5
@@ -609,6 +642,7 @@ def measure_volumes(arm, bs):
 # chain bones
 
 VOLUMES_WORLD = []
+VOLUMES = []                 # the volume definitions VOLUMES_WORLD was made from (same order)
 
 
 def volumes_world(arm, vols):
@@ -640,6 +674,135 @@ GROUP_VOLUMES = {
     "cape": {"torso", "flank_l", "flank_r", "shoulders", "waist", "hips", "thigh_l", "thigh_r", "shin_l", "shin_r",
              "upperarm_l", "upperarm_r", "forearm_l", "forearm_r"},
 }
+
+
+# the shapes the skirt's reference is built round (docs/DESIGN.md 2; tests/core/gen_figure_data.py SKIRT_DRIVERS)
+SKIRT_DRIVERS = ("thigh_l", "thigh_r", "shin_l", "shin_r", "knee_l", "knee_r", "hips", "waist", "torso")
+STAND_CLIP = "Idle_Loop"     # the course's standing pose (tests/core/course.h, bench/course.gd)
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+
+def q_mul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return np.array([aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+                     aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz])
+
+
+def q_inv(q):
+    return np.array([-q[0], -q[1], -q[2], q[3]]) / float(np.dot(q, q))
+
+
+def q_rot(q, v):
+    """v (..., 3) turned by the unit quaternion q (x, y, z, w)."""
+    u, w = np.asarray(q[:3]), float(q[3])
+    v = np.asarray(v, float)
+    t = 2.0 * np.cross(u, v)
+    return v + w * t + np.cross(u, t)
+
+
+def q_between(a, b):
+    a = np.asarray(a, float) / np.linalg.norm(a)
+    b = np.asarray(b, float) / np.linalg.norm(b)
+    c, d = np.cross(a, b), float(np.dot(a, b))
+    if d < -0.999999:
+        p = np.cross(a, (1.0, 0.0, 0.0) if abs(a[0]) < 0.9 else (0.0, 1.0, 0.0))
+        return np.array([*(p / np.linalg.norm(p)), 0.0])
+    q = np.array([*c, 1.0 + d])
+    return q / np.linalg.norm(q)
+
+
+def standing_poses(arm):
+    """The skirt's driver shapes over the course's standing pose (docs/DESIGN.md 3, the rest lattice (C)):
+    every frame of the clip, and each frame with her left and right swapped (the skirt is cut symmetric).
+    Posed as tests/core/course.h FigurePose poses the measuring figure (the limbs aligned to the
+    library's rest directions, then the clip's turns relative to the pelvis), in the pelvis's rest frame
+    (skeleton space, Godot axes). Each pose: the shapes (a, b, radius at a, radius at b) and the
+    reference's hang there (the turn, in the pelvis's frame, that takes the skirt's axis -Y to the gravity)."""
+    lib = json.load(open(os.path.join(REPO, "bench", "ual_clips.json")))
+    B = arm.data.bones
+
+    def rest(name):
+        g = godot_rest(B[name])
+        return np.array(g[3:6]), np.array(g[9:12])  # +Y, origin
+
+    side = {}
+    for s in ("l", "r"):
+        ty, t0 = rest("thigh_" + s)
+        cy, c0 = rest("calf_" + s)
+        side[s] = dict(t0=t0, c0=c0, at=q_between(ty, lib["rest"]["thigh_" + s]["dir"]),
+                       ac=q_between(cy, lib["rest"]["calf_" + s]["dir"]))
+    base = []
+    for v, w in zip(VOLUMES, VOLUMES_WORLD):
+        if v["name"] not in SKIRT_DRIVERS:
+            continue
+        a = np.array(to_godot_point(w[1]))
+        b = np.array(to_godot_point(w[2])) if w[2] is not None else a.copy()
+        base.append((v["bone"], a, b, w[3][0], w[3][1]))
+    mirror = np.array([-1.0, 1.0, 1.0])
+    out = []
+    for f in lib["clips"][STAND_CLIP]["frames"]:
+        pinv = q_inv(np.array(f["pelvis"], float))
+        hang = q_between((0.0, -1.0, 0.0), q_rot(pinv, (0.0, -1.0, 0.0)))
+        shapes = []
+        for bone, a, b, ra, rb in base:
+            pts = np.stack([a, b])
+            if bone[:-2] in ("thigh", "calf") and bone[-2:] in ("_l", "_r"):
+                sd = side[bone[-1]]
+                R1 = q_mul(q_mul(pinv, np.array(f["thigh_" + bone[-1]], float)), sd["at"])
+                if bone.startswith("thigh"):
+                    pts = sd["t0"] + q_rot(R1, pts - sd["t0"])
+                else:
+                    R2 = q_mul(q_mul(pinv, np.array(f["calf_" + bone[-1]], float)), sd["ac"])
+                    pts = sd["t0"] + q_rot(R1, sd["c0"] - sd["t0"]) + q_rot(R2, pts - sd["c0"])
+            shapes.append((pts[0], pts[1], ra, rb))
+        out.append((shapes, hang))
+        out.append(([(a * mirror, b * mirror, ra, rb) for a, b, ra, rb in shapes], hang * np.array([1.0, -1.0, -1.0, 1.0])))
+    return out
+
+
+def unhang(shapes, hang, centre):
+    """The shapes as a lattice hung by `hang` about `centre` meets them, in the lattice's rest frame."""
+    hi = q_inv(hang)
+    return [(centre + q_rot(hi, a - centre), centre + q_rot(hi, b - centre), ra, rb) for a, b, ra, rb in shapes]
+
+
+def stand_clearance(cols, poses):
+    """Least distance of the skirt's joints below the roots (Blender) to the standing shapes, each column
+    hung about its own root as the reference hangs it (af_reference.cpp, step 2), less the shape's radius."""
+    worst, at = 1e9, None
+    for shapes, hang in poses:
+        for c, pts in enumerate(cols):
+            root = np.array(to_godot_point(pts[0]))
+            for a, b, ra, rb in unhang(shapes, hang, root):
+                ab = b - a
+                for k in range(1, len(pts) - 1):
+                    p = np.array(to_godot_point(pts[k]))
+                    t = float(np.clip(np.dot(p - a, ab) / max(float(np.dot(ab, ab)), 1e-12), 0.0, 1.0))
+                    d = float(np.linalg.norm(p - (a + ab * t))) - (ra + (rb - ra) * t)
+                    if d < worst:
+                        worst, at = d, (c, k, round(float(np.linalg.norm(p - root)), 3))
+    return worst, at
+
+
+def shapes_radial_max(shapes, cxy, zs, nb, grow, band):
+    """Per height in zs (Blender z) and angle bin round cxy: the furthest a shape of `shapes` (Godot axes,
+    radii grown by `grow`) reaches within `band` of that height (as radial_max over the body)."""
+    k = np.arange(800) + 0.5
+    phi = np.arccos(1.0 - 2.0 * k / 800.0)
+    th = math.pi * (1.0 + 5.0 ** 0.5) * k
+    dirs = np.stack([np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)], axis=1)
+    pts = []
+    for a, b, ra, rb in shapes:
+        a_b = np.array([a[0], -a[2], a[1]])
+        b_b = np.array([b[0], -b[2], b[1]])
+        n = max(2, int(np.linalg.norm(b_b - a_b) / 0.004) + 1)
+        t = np.linspace(0.0, 1.0, n)[:, None]
+        c = a_b + (b_b - a_b) * t
+        r = ra + (rb - ra) * t + grow
+        pts.append((c[:, None, :] + r[:, :, None] * dirs[None, :, :]).reshape(-1, 3))
+    P = np.concatenate(pts)
+    return np.stack([radial_max(P, cxy, z - band, z + band, nb) for z in zs])
 
 
 def clear_joints(cols, outs, group, margin=0.025, skip_first=False):
@@ -1027,6 +1190,33 @@ def add_mods(ob, arm, solid=None, subsurf=1, mat_offset=0, rim_offset=0):
 # --------------------------------------------------------------------------------------------------
 # skirt and belt
 
+def skirt_row_cloth(verts, nu, zs, col_ang, cols):
+    """Per column c and joint row r: the length of the skirt's cloth along the row from column c to
+    column c + 1 (the base mesh's ring at the joints' height, through the pleats' folds) and the rest
+    distance of the two joints. Their ratio summed over a row is how far the pleats let the row's hoop
+    open (docs/DESIGN.md 3, step 4 (A)); by column pair it swings with where the 28 folds fall between
+    the 24 columns."""
+    rings = verts.reshape(len(zs), nu, 3)
+    C, R = len(cols), len(cols[0]) - 1
+    along, chords = np.zeros((C, R)), np.zeros((C, R))
+    for r in range(R):
+        z = float(np.mean([cols[c][r][2] for c in range(C)]))
+        j = float(np.interp(z, zs[::-1], np.arange(len(zs))[::-1]))
+        j0 = int(min(max(math.floor(j), 0), len(zs) - 2))
+        t = j - j0
+        ring = (1 - t) * rings[j0] + t * rings[j0 + 1]
+        loop = np.vstack([ring, ring[:1]])
+        s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))])
+        # vertex i at angle -pi/2 + i 2pi/nu (build_skirt); the arc length at the columns' angles
+        f = (np.asarray(col_ang) + math.pi / 2) / (2 * math.pi) * nu
+        i0 = np.floor(f).astype(int)
+        sc = s[np.clip(i0, 0, nu)] + (f - i0) * (s[np.clip(i0 + 1, 0, nu)] - s[np.clip(i0, 0, nu)])
+        for c in range(C):
+            along[c, r] = sc[c + 1] - sc[c]
+            chords[c, r] = float(np.linalg.norm(np.array(cols[(c + 1) % C][r]) - np.array(cols[c][r])))
+    return along, chords
+
+
 def build_skirt(arm, bs, coll, info):
     B = arm.data.bones
     pelvis = B["pelvis"]
@@ -1060,11 +1250,32 @@ def build_skirt(arm, bs, coll, info):
     cum = rb.copy() - 0.004
     flare = math.tan(math.radians(14.0))
     R = []
-    for z in zs:
+    # the standing legs (docs/DESIGN.md 3, (C)): the skirt is cut clear of the driver shapes over the
+    # course's standing pose as its reference meets them (hung toward the gravity), by the joints' margin
+    # (the reference hangs each column about its own root; seen from the waistband's centre instead, a
+    # shape is off by up to the turn's chord at the roots' radius, which the height band takes in)
+    poses = standing_poses(arm)
+    centre_g = np.array([cxy[0], z0, -cxy[1]])
+    turn = max(2.0 * math.asin(min(1.0, float(np.linalg.norm(h[:3])))) for _, h in poses)
+    band = 0.012 + 2.0 * math.sin(0.5 * turn) * float(np.max(rb))
+    log(f"standing pose: hang up to {math.degrees(turn):.1f} deg, height band {band * 1000:.1f} mm")
+    stand_r = None
+    for shapes, hang in poses:
+        m_ = shapes_radial_max(unhang(shapes, hang, centre_g), cxy, zs, NB, SKIRT_CLEAR + SKIRT_STAND_SLACK - 0.016, band)
+        stand_r = m_ if stand_r is None else np.fmax(stand_r, m_)
+    stand_r = np.nan_to_num(stand_r, nan=0.0)
+    seg = (z0 - z_hem) / SKIRT_SEGMENTS
+    for j, z in enumerate(zs):
         if z < z0:
             cum = np.maximum(cum, body_r(z) + 0.016)
+        if z < z0 - 0.5 * seg:
+            # (the roots, row 0, keep to the belt: they need no clearance, and the band reaches the shapes
+            # under the belt)
+            cum = np.maximum(cum, stand_r[j] + 0.016)
         a_line = rb - 0.004 + max(0.0, z0 - z) * flare
-        R.append(circ_smooth(np.maximum(cum, a_line), 4))
+        # a cloth hanging over the standing legs spans straight from one to the next: the row's outline is
+        # the convex hull of what it hangs over, not a lobe round each leg
+        R.append(circ_smooth(convex_radius(np.maximum(cum, a_line), ang_b), 4))
     R = np.array(R)
     # vertical smoothing to remove kinks
     for _ in range(3):
@@ -1112,6 +1323,17 @@ def build_skirt(arm, bs, coll, info):
         cols.append(np.array(pts))
         outs.append((math.cos(a), math.sin(a), 0.0))
     cols = clear_joints(cols, outs, "skirt", margin=SKIRT_CLEAR, skip_first=True)
+    sc, sc_at = stand_clearance(cols, poses)
+    log(f"skirt joints over the standing pose ({len(poses)} poses): least clearance {sc * 1000:.1f} mm at {sc_at}")
+    # the pleats' opening (docs/DESIGN.md 3, step 4 (A)): the cloth's length along each row between two
+    # columns, over the rest distance of their joints (the base mesh, through the folds)
+    along, chord = skirt_row_cloth(np.array(verts), NU, zs, col_ang, cols)
+    pairs = along / chord
+    info["skirt_hoop_open_pairs"] = [[round(float(pairs[:, r].min()), 3), round(float(pairs[:, r].max()), 3)]
+                                     for r in range(pairs.shape[1])]
+    info["skirt_hoop_open"] = [round(float(along[:, r].sum() / chord[:, r].sum()), 4) for r in range(pairs.shape[1])]
+    log("skirt pleats open per row: " + ", ".join("%.3f" % x for x in info["skirt_hoop_open"]) +
+        " (column pairs, least / most: " + ", ".join("%.2f/%.2f" % tuple(x) for x in info["skirt_hoop_open_pairs"]) + ")")
     names = add_chain_bones(arm, "skirt", cols, "pelvis", outs)
     # weights
     W = []
@@ -1735,6 +1957,10 @@ def write_rig_json(path, arm, chains, volumes, source, info):
         last = [B[c[-1]].length for c in names]
         ch[key] = dict(columns=names, end_length=round(float(np.mean(last)), 4), closed=closed, order=order,
                        end_lengths=[round(float(x), 4) for x in last])
+        if key + "_hoop_open" in info:
+            # per row: the most the row's cloth lets the hoop open, over the rest distance (the pleats'
+            # folds; docs/DESIGN.md 3, step 4)
+            ch[key]["hoop_open"] = info.pop(key + "_hoop_open")
     data = {
         "units": "m, Godot axes (+Y up, faces +Z, left = +X)",
         "source": source,
@@ -1794,6 +2020,7 @@ def main():
         volumes = [fitted.get(v["name"], v) if v["name"].startswith(("thigh_", "shin_", "knee_")) else v for v in volumes]
         log(f"leg volumes from {args.fitted_volumes}")
     VOLUMES_WORLD[:] = volumes_world(arm, volumes)
+    VOLUMES[:] = volumes
 
     skirt_names, _, skirt = build_skirt(arm, bs, coll, info)
     cape_names, _, cape = build_cape(arm, bs, coll, info)

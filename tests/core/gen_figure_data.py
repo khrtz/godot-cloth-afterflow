@@ -52,6 +52,10 @@ def main():
         for name in col:
             out.append("\t%s," % v3(basis(bones[name])[1]))
     out.append("};")
+    hoop_open = rig["chains"]["skirt"].get("hoop_open", [1.02] * len(cols_[0]))
+    out.append("// per row: the most the pleats let the hoop to the next column open, over its rest length (the")
+    out.append("// skirt mesh's cloth along the row; scripts/character/build_character.py, docs/DESIGN.md 3)")
+    out.append("static const float kSkirtHoopOpen[] = { %s };" % ", ".join("%.4ff" % x for x in hoop_open))
     out.append("")
     out.append("struct Joint {")
     out.append("\tconst char *name;")
