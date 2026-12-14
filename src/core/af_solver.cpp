@@ -1149,6 +1149,13 @@ void System::prepare_collider(Collider &col) const {
 		col.a1 = col.step1 * Vec3(0, -hh, 0);
 		col.b1 = col.step1 * Vec3(0, hh, 0);
 		col.move = std::sqrt(std::max(length_sq(col.a1 - col.a0), length_sq(col.b1 - col.b0)));
+		col.swing0 = Quat();
+		col.swing1 = Quat();
+		if (d.shape == ColliderShape::Capsule && length_sq(col.fb - col.fa) > 1e-12f) {
+			const Vec3 u = normalized(col.fb - col.fa);
+			col.swing0 = rotation_between(u, normalized(col.b0 - col.a0, u));
+			col.swing1 = rotation_between(u, normalized(col.b1 - col.a1, u));
+		}
 		const float m = std::max(d.radius_a, col.rb) + margin_ + 1e-3f;
 		col.lo = Vec3(std::min(std::min(col.a0.x, col.b0.x), std::min(col.a1.x, col.b1.x)) - m,
 				std::min(std::min(col.a0.y, col.b0.y), std::min(col.a1.y, col.b1.y)) - m,
@@ -1991,9 +1998,9 @@ void System::contact_slide(int p, Vec3 &move) const {
 	const int k0 = contact_first_[size_t(p)], k1 = contact_first_[size_t(p) + 1];
 	for (int k = k0; k < k1; k++) {
 		const ClothContact &c = contacts_[size_t(contact_index_[size_t(k)])];
-		const Collider &col = colliders_[size_t(c.col)];
-		const Vec3 n = col.step1.rot.rotate(c.n_local);
-		if (dot(n, x_[size_t(p)] - col.step1 * c.p_local) - params_[size_t(p)].radius > kTouch) {
+		Vec3 n, q;
+		contact_plane(c, false, n, q);
+		if (dot(n, x_[size_t(p)] - q) - params_[size_t(p)].radius > kTouch) {
 			continue;
 		}
 		const float in = dot(move, n);
@@ -2001,6 +2008,19 @@ void System::contact_slide(int p, Vec3 &move) const {
 			move -= n * in;
 		}
 	}
+}
+
+// The plane of a contact where its shape is at the start (step0) or the end (step1) of the step: carried
+// by the shape's motion up to the shape's own symmetry: with the point t of the axis and the turn of the
+// axis (a capsule), with the centre (a sphere). A turn about the axis, or a sphere's turn, moves none of
+// the surface; a plane carried by the bone's whole turn swung through the cloth where a calf turned in a
+// clip change (the knee sphere's plane, 25 mm into the skirt at 9.55 s: a column stretched to 2-3 for
+// two frames)
+void System::contact_plane(const ClothContact &c, bool start, Vec3 &n, Vec3 &p) const {
+	const Collider &col = colliders_[size_t(c.col)];
+	const Quat &q = start ? col.swing0 : col.swing1;
+	n = q.rotate(c.n0);
+	p = (start ? lerp(col.a0, col.b0, c.t) : lerp(col.a1, col.b1, c.t)) + q.rotate(c.r0);
 }
 
 void System::build_cloth_contacts(float dt) {
@@ -2020,7 +2040,7 @@ void System::build_cloth_contacts(float dt) {
 		}
 		const Cloth &cl = cloths_[size_t(g.cloth)];
 		for (size_t ci = 0; ci < ncol; ci++) {
-			const Collider &col = colliders_[ci];
+			Collider &col = colliders_[ci];
 			const ColliderDesc &d = col.desc;
 			if (!d.enabled || (g.settings.collision_mask & d.layer) == 0) {
 				continue;
@@ -2034,9 +2054,10 @@ void System::build_cloth_contacts(float dt) {
 			// the shape where the frame starts (the end of the last step) and where it ends
 			const Vec3 a0 = col.last * Vec3(0, -hh, 0), b0 = col.last * Vec3(0, hh, 0);
 			const Vec3 a1 = col.cur * Vec3(0, -hh, 0), b1 = col.cur * Vec3(0, hh, 0);
+			col.fa = a0;
+			col.fb = b0;
 			const float move = std::sqrt(std::max(length_sq(a1 - a0), length_sq(b1 - b0)));
 			const Vec3 axis0 = normalized(b0 - a0, col.last.rot.rotate(Vec3(0, 1, 0)));
-			const Xform inv = col.last.inverse();
 			const float m = std::max(ra, rb) + margin_ + kSlack + 0.5f * move;
 			const Vec3 lo(std::min(std::min(a0.x, b0.x), std::min(a1.x, b1.x)) - m, std::min(std::min(a0.y, b0.y), std::min(a1.y, b1.y)) - m,
 					std::min(std::min(a0.z, b0.z), std::min(a1.z, b1.z)) - m);
@@ -2049,8 +2070,9 @@ void System::build_cloth_contacts(float dt) {
 				c.s = s;
 				c.col = int(ci);
 				c.group = gi;
-				c.n_local = inv.rot.rotate(n);
-				c.p_local = inv * tangent_point(a0, b0, ra, rb, n, x);
+				c.n0 = n;
+				c.t = closest_t_on_segment(a0, b0, x);
+				c.r0 = tangent_point(a0, b0, ra, rb, n, x) - lerp(a0, b0, c.t);
 				contacts_.push_back(c);
 			};
 			// the side a point x of the cloth (a particle pa, or the point of an edge pa -> pb) inside the
@@ -2195,9 +2217,8 @@ void System::solve_cloth_contacts(int gi) {
 		if (c.group != gi) {
 			continue;
 		}
-		const Collider &col = colliders_[size_t(c.col)];
-		const Vec3 n = col.step1.rot.rotate(c.n_local);
-		const Vec3 p = col.step1 * c.p_local;
+		Vec3 n, p;
+		contact_plane(c, false, n, p);
 		if (c.b < 0) {
 			const float w = pinch_col_[size_t(c.a)] >= 0 ? 0.0f : w_[size_t(c.a)];
 			if (w <= 0.0f) {
@@ -2245,9 +2266,9 @@ void System::solve_cloth_group(int gi, float h, bool last) {
 			if (c.group != gi || c.b >= 0 || w_[size_t(c.a)] <= 0.0f || pinch_col_[size_t(c.a)] >= 0) {
 				continue;
 			}
-			const Collider &col = colliders_[size_t(c.col)];
-			const Vec3 n = col.step0.rot.rotate(c.n_local);
-			const float C = dot(n, x_prev_[size_t(c.a)] - col.step0 * c.p_local) - params_[size_t(c.a)].radius;
+			Vec3 n, p;
+			contact_plane(c, true, n, p);
+			const float C = dot(n, x_prev_[size_t(c.a)] - p) - params_[size_t(c.a)].radius;
 			if (C < 0.0f) {
 				x_prev_[size_t(c.a)] -= n * C;
 				x_[size_t(c.a)] -= n * C;
@@ -2267,7 +2288,8 @@ void System::solve_cloth_group(int gi, float h, bool last) {
 		if (c.group != gi || c.lambda <= 0.0f) {
 			continue;
 		}
-		const Vec3 n = colliders_[size_t(c.col)].step1.rot.rotate(c.n_local);
+		Vec3 n, p;
+		contact_plane(c, false, n, p);
 		if (c.b < 0) {
 			contact_push_[size_t(c.a)] += c.lambda * w_[size_t(c.a)];
 			contact_normal_[size_t(c.a)] = n;

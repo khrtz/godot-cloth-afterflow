@@ -281,6 +281,8 @@ private:
 		Xform inv1; // box
 		Vec3 lo, hi; // bounds of both poses plus the margin
 		float move = 0.0f; // how far the axis moved during the step (tunnelling is only possible beyond the radius)
+		Vec3 fa, fb; // round shapes: the axis ends where the frame starts (the cloth contacts are made there)
+		Quat swing0, swing1; // the turn of the axis from fa -> fb to step0 / step1
 		bool bounded = true;
 	};
 	struct Link {
@@ -407,7 +409,10 @@ private:
 		float s = 0.0f;
 		int col = 0;
 		int group = 0;
-		Vec3 n_local, p_local; // the plane in the collider's frame: outward normal, a point on it
+		// the plane where the shape is when the frame starts: outward normal, and a point on it as the
+		// offset from the point t of the shape's axis; carried by contact_plane()
+		Vec3 n0, r0;
+		float t = 0.0f;
 		float lambda = 0.0f;
 	};
 	std::vector<ClothContact> contacts_;
@@ -415,6 +420,7 @@ private:
 	void solve_cloth_contacts(int gi);
 	std::vector<int> contact_first_, contact_index_; // the point contacts of each particle
 	void contact_slide(int p, Vec3 &move) const;
+	void contact_plane(const ClothContact &c, bool start, Vec3 &n, Vec3 &p) const;
 	void solve_cloth_group(int gi, float h, bool last);
 	// cloth meshes: particles pinched between two shapes (opposing normals: a skirt between thigh and
 	// belly) are carried with one of them (a limb rather than the body) and not solved while pinched

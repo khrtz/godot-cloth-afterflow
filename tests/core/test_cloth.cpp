@@ -922,7 +922,8 @@ struct CourseSkirt {
 			const Vec3 a = on_bone(v.bone, v3(v.a)), b = on_bone(v.bone, v3(v.b));
 			col_a[k] = G * a;
 			col_b[k] = G * b;
-			const Quat q = v.sphere ? Quat() : normalized(bone_rot(v.bone) * rotation_between(Vec3(0, 1, 0), normalized(v3(v.b) - v3(v.a))));
+			// turned with its bone, a sphere too (the engine's collider is the bone's transform times its offset)
+			const Quat q = v.sphere ? bone_rot(v.bone) : normalized(bone_rot(v.bone) * rotation_between(Vec3(0, 1, 0), normalized(v3(v.b) - v3(v.a))));
 			sys.collider_transform(col_of[k]) = G * Xform{ q, (a + b) * 0.5f };
 		}
 	}
