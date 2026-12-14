@@ -32,10 +32,11 @@ struct Skirt {
 	int cols = 24, rows = 14;
 	float r0 = 0.13f, r1 = 0.28f, dz = 0.042f;
 	std::vector<Vec3> rest; // root frame
-	int torso = -1, leg_l = -1, leg_r = -1, shin_l = -1, shin_r = -1;
+	int torso = -1, leg_l = -1, leg_r = -1, shin_l = -1, shin_r = -1, knee_l = -1, knee_r = -1;
 	float hip_x = 0.09f, hip_y = -0.16f, thigh_bone = 0.41f;
-	float thigh_top = 0.15f, leg_len = 0.25f, leg_radius = 0.085f; // the thigh's capsule: from, length
-	float shin_top = 0.03f, shin_len = 0.37f, shin_radius = 0.055f;
+	float thigh_top = 0.15f, leg_len = 0.25f, leg_radius = 0.10f; // the thigh's capsule: from, length
+	float shin_top = 0.03f, shin_len = 0.37f, shin_radius = 0.08f;
+	float knee_radius = 0.094f; // a sphere on the knee joint (0 = none)
 	mutable int wrap_at = -1;
 	mutable float wrap_r = 0.0f;
 	mutable int depth_at = -1, depth_col = -1;
@@ -99,6 +100,12 @@ struct Skirt {
 			d.half_height = shin_len * 0.5f;
 			shin_l = sys.add_collider(d);
 			shin_r = sys.add_collider(d);
+			if (knee_radius > 0.0f) {
+				d.shape = ColliderShape::Sphere;
+				d.radius_a = d.radius_b = knee_radius;
+				knee_l = sys.add_collider(d);
+				knee_r = sys.add_collider(d);
+			}
 		}
 		sys.finalize();
 		for (int i = 0; i < sys.particle_count(); i++) {
@@ -131,6 +138,12 @@ struct Skirt {
 		const Xform knee{ Quat::from_axis_angle(Vec3(1, 0, 0), 1.2f * std::max(0.0f, swing)), Vec3(0, -thigh_bone, 0) };
 		const Xform mid{ Quat(), Vec3(0, -(shin_top + shin_len * 0.5f), 0) };
 		return root * hip * knee * mid;
+	}
+
+	// knee sphere: on the knee joint
+	Xform knee(const Xform &root, float side, float swing) const {
+		const Quat q = Quat::from_axis_angle(Vec3(1, 0, 0), -swing);
+		return root * Xform{ q, Vec3(side * hip_x, hip_y, 0.0f) } * Xform{ Quat(), Vec3(0, -thigh_bone, 0) };
 	}
 
 	// leg sync (as the engine layer does it): the animated lattice follows the legs, a column by its
@@ -179,6 +192,10 @@ struct Skirt {
 			sys.collider_transform(leg_r) = leg(root, -1.0f, swing_r);
 			sys.collider_transform(shin_l) = shin(root, 1.0f, swing_l);
 			sys.collider_transform(shin_r) = shin(root, -1.0f, swing_r);
+			if (knee_l >= 0) {
+				sys.collider_transform(knee_l) = knee(root, 1.0f, swing_l);
+				sys.collider_transform(knee_r) = knee(root, -1.0f, swing_r);
+			}
 		}
 	}
 
@@ -195,12 +212,13 @@ struct Skirt {
 	// deepest shown particle inside a leg (m; < 0 = outside)
 	float leg_depth() const {
 		float worst = -1.0f;
-		for (int id : { leg_l, leg_r, shin_l, shin_r }) {
+		for (int id : { leg_l, leg_r, shin_l, shin_r, knee_l, knee_r }) {
 			if (id < 0) {
 				continue;
 			}
 			const bool sh = id == shin_l || id == shin_r;
-			const float hl = (sh ? shin_len : leg_len) * 0.5f, rad = sh ? shin_radius : leg_radius;
+			const bool kn = id == knee_l || id == knee_r;
+			const float hl = kn ? 0.0f : (sh ? shin_len : leg_len) * 0.5f, rad = kn ? knee_radius : (sh ? shin_radius : leg_radius);
 			const Xform &T = const_cast<System &>(sys).collider_transform(id);
 			const Vec3 a = T * Vec3(0, -hl, 0), b = T * Vec3(0, hl, 0);
 			for (int i = 0; i < sys.particle_count(); i++) {
