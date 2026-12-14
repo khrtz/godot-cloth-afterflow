@@ -1467,6 +1467,21 @@ void System::collide_edge(int a, int b, const Collider &col, const Vec3 *outward
 	if (dist >= R) {
 		return;
 	}
+	// an end the solve does not move (a chain's root) inside the shape: the edge beside it is about as
+	// deep as that end, and taking it out with the other end alone moves the other end by the depth over
+	// s, without bound as s nears the fixed end (a cape column's root that lies on the upper arm flung
+	// its first joint 4.6 m in a step, and the stretch limit set it back on the far side of the root: a
+	// 7 cm jump in a still pose). With the fixed end outside, the push stays below the edge's length
+	for (const int e : { a, b }) {
+		if (w_[size_t(e)] > 0.0f) {
+			continue;
+		}
+		const float te = closest_t_on_segment(ca, cb, x_[size_t(e)]);
+		const float Re = d.radius_a + (rb - d.radius_a) * te + params_[size_t(e)].radius;
+		if (length_sq(x_[size_t(e)] - lerp(ca, cb, te)) < Re * Re) {
+			return;
+		}
+	}
 	Vec3 nrm;
 	float C;
 	if (outward != nullptr) {
@@ -2198,6 +2213,12 @@ void System::solve_cloth_contacts(int gi) {
 		const float wb = (pinch_col_[size_t(c.b)] >= 0 ? 0.0f : w_[size_t(c.b)]) * c.s;
 		const float denom = wa * (1.0f - c.s) + wb * c.s;
 		if (denom <= 1e-9f) {
+			continue;
+		}
+		// an end that does not move (the waistband row, a pinched particle) inside the plane: the edge
+		// beside it is about as deep, and the other end alone would have to move by that over s (collide_edge)
+		if ((wa <= 0.0f && dot(n, x_[size_t(c.a)] - p) < params_[size_t(c.a)].radius) ||
+				(wb <= 0.0f && dot(n, x_[size_t(c.b)] - p) < params_[size_t(c.b)].radius)) {
 			continue;
 		}
 		const float r = params_[size_t(c.a)].radius + (params_[size_t(c.b)].radius - params_[size_t(c.a)].radius) * c.s;

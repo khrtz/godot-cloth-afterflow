@@ -380,6 +380,49 @@ TEST_CASE("edge collision: the segment between two particles does not cut throug
 	CHECK(worst < 0.004f);
 }
 
+TEST_CASE("edge collision: a shape over a chain's fixed root does not fling the first joint") {
+	// The course's cape: the root of its outer column lies on the upper arm (inside it by the particle
+	// radius). The arm touches the first segment next to the root, about as deep as the root itself;
+	// pushing that point out by moving the free end alone moves the end by depth / s (s the place on the
+	// segment, near 0 there): 4.6 m in one step, then the stretch limit set the joint back on the far
+	// side of its root: a 7 cm jump in a still pose (the idle jitter ratio 10.7, 13.6 s).
+	Rig rig;
+	GroupSettings gs;
+	gs.edge_collision = true;
+	rig.build(GroupKind::Chains, 1, 2, 0.15f, 0.0f, gs);
+	rig.rest_offsets[0] = Vec3(0, 0, 0);
+	rig.rest_offsets[1] = normalized(Vec3(0, -0.15f, -0.01f)) * 0.15f;
+	rig.rest_offsets[2] = rig.rest_offsets[1] + Vec3(0, -0.15f, 0);
+	ColliderDesc cd;
+	cd.shape = ColliderShape::Capsule;
+	cd.radius_a = cd.radius_b = 0.04f;
+	cd.half_height = 0.2f;
+	const int c = rig.sys.add_collider(cd);
+	rig.sys.finalize();
+	for (int i = 0; i < rig.sys.particle_count(); i++) {
+		rig.sys.params(i).radius = 0.025f;
+		rig.sys.params(i).stiffness = 3.0f;
+		rig.sys.params(i).gravity_scale = 0.0f; // held on the pose
+	}
+	// a capsule along X, 5.5 cm behind the root: the root is 1.5 cm off its surface, 1 cm inside it with
+	// the particle radius; the first segment leans 4 degrees toward it, nearest at s = 0.024
+	const Xform shape{ Quat::from_axis_angle(Vec3(0, 0, 1), 0.5f * kPi), Vec3(0, 1, -0.055f) };
+	float worst = 0.0f;
+	Vec3 last;
+	for (int f = 0; f < 30; f++) {
+		rig.set_input(at(Vec3(0, 1, 0)));
+		rig.sys.collider_transform(c) = shape;
+		rig.sys.advance(f == 0 ? 0.0f : 1.0f / 60.0f);
+		const Vec3 p = rig.sys.output_position(1);
+		if (f > 0) {
+			worst = std::max(worst, length(p - last));
+		}
+		last = p;
+	}
+	MESSAGE("largest move of the first joint in a frame: ", worst * 1000.0f, " mm");
+	CHECK(worst < 0.005f);
+}
+
 TEST_CASE("frame rate: 30, 60 and 144 fps and jittered frames follow the same path") {
 	std::vector<double> times;
 	for (int k = 1; k <= 12; k++) {
