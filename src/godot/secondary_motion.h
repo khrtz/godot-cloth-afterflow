@@ -1,0 +1,152 @@
+// SecondaryMotion: a SkeletonModifier3D that runs the XPBD bone-chain solver of src/core on one
+// skeleton. It reads the animated pose once per frame, advances the solver with fixed internal steps
+// and writes the bone rotations back once.
+#pragma once
+
+#include "core/sm_solver.h"
+#include "sm_resources.h"
+
+#include <godot_cpp/classes/skeleton3d.hpp>
+#include <godot_cpp/classes/skeleton_modifier3d.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
+
+#include <vector>
+
+namespace godot {
+
+class SecondaryMotion : public SkeletonModifier3D {
+	GDCLASS(SecondaryMotion, SkeletonModifier3D)
+
+public:
+	enum TeleportMode {
+		TELEPORT_RESET = 0,
+		TELEPORT_KEEP = 1,
+	};
+
+protected:
+	static void _bind_methods();
+	void _notification(int p_what);
+
+public:
+	SecondaryMotion();
+
+	void _process_modification_with_delta(double p_delta) override;
+	void _skeleton_changed(Skeleton3D *p_old, Skeleton3D *p_new) override;
+
+	// properties
+	void set_groups(const TypedArray<SMGroup> &p_groups);
+	TypedArray<SMGroup> get_groups() const { return groups; }
+	void set_colliders(const TypedArray<SMCollider> &p_colliders);
+	TypedArray<SMCollider> get_colliders() const { return colliders; }
+	void set_substep_hz(float p_v);
+	float get_substep_hz() const { return substep_hz; }
+	void set_max_substeps(int p_v) { max_substeps = p_v; }
+	int get_max_substeps() const { return max_substeps; }
+	void set_iterations(int p_v) { iterations = p_v; }
+	int get_iterations() const { return iterations; }
+	void set_gravity(const Vector3 &p_v) { gravity = p_v; }
+	Vector3 get_gravity() const { return gravity; }
+	void set_teleport_distance(float p_v) { teleport_distance = p_v; }
+	float get_teleport_distance() const { return teleport_distance; }
+	void set_teleport_angle_degrees(float p_v) { teleport_angle_degrees = p_v; }
+	float get_teleport_angle_degrees() const { return teleport_angle_degrees; }
+	void set_teleport_mode(TeleportMode p_v) { teleport_mode = p_v; }
+	TeleportMode get_teleport_mode() const { return teleport_mode; }
+	void set_extrapolate(bool p_v) { extrapolate = p_v; }
+	bool get_extrapolate() const { return extrapolate; }
+	void set_center_bone(const String &p_v);
+	String get_center_bone() const { return center_bone; }
+	void set_external_force(const Vector3 &p_v) { external_force = p_v; }
+	Vector3 get_external_force() const { return external_force; }
+	void set_wind_velocity(const Vector3 &p_v) { wind_velocity = p_v; }
+	Vector3 get_wind_velocity() const { return wind_velocity; }
+	void set_wind_turbulence(float p_v) { wind_turbulence = p_v; }
+	float get_wind_turbulence() const { return wind_turbulence; }
+	void set_wind_frequency(float p_v) { wind_frequency = p_v; }
+	float get_wind_frequency() const { return wind_frequency; }
+	void set_use_wind_nodes(bool p_v) { use_wind_nodes = p_v; }
+	bool get_use_wind_nodes() const { return use_wind_nodes; }
+
+	// methods
+	void reset();
+	void rebuild();
+	void add_impulse(const Vector3 &p_velocity);
+	void transition_to(const Ref<SMPreset> &p_preset, float p_seconds);
+	void set_group_influence(const String &p_group, float p_influence);
+	Ref<SMGroup> find_group(const String &p_name) const;
+	Array get_chain_points() const; // world, shown pose: PackedVector3Array per chain (joints + tip)
+	Array get_chain_anim_points() const; // world, animated pose
+	Array get_chain_bone_names() const; // PackedStringArray per chain
+	PackedStringArray get_chain_group_names() const;
+	Dictionary get_debug_data() const;
+	Dictionary get_stats() const;
+
+private:
+	struct GroupMap {
+		Ref<SMGroup> group;
+		Ref<SMProfile> active; // the profile in use (the group's own, or one from a preset)
+		uint64_t structure_version = 0;
+		uint64_t profile_version = 0;
+		int core_group = -1;
+		int backstop_bone = -1;
+		std::vector<int> chains; // indices into chains_
+		// preset transition
+		Ref<SMProfile> target;
+		std::vector<sm::ParticleParams> from_params;
+		sm::GroupSettings from_settings;
+		float blend_time = 0.0f;
+		float blend_length = 0.0f;
+	};
+	struct ChainMap {
+		std::vector<int> bones; // skeleton bone indices, root to tip
+		int parent = -1; // skeleton parent of the first bone
+		int map = 0; // GroupMap index
+		int core_chain = -1;
+		float end_length = 0.1f;
+	};
+
+	void _ensure_built();
+	bool _find_chains(Skeleton3D *p_sk, const Ref<SMGroup> &p_group, std::vector<std::vector<int>> &r_chains, int &r_kind) const;
+	void _sample_profile(const GroupMap &p_map, const Ref<SMProfile> &p_profile, std::vector<sm::ParticleParams> &r_params, sm::GroupSettings &r_settings) const;
+	void _apply_profile(GroupMap &p_map);
+	void _update_blend(GroupMap &p_map, float p_delta);
+	void _read_inputs(Skeleton3D *p_sk);
+	void _write_outputs(Skeleton3D *p_sk);
+	sm::Xform _root_world(Skeleton3D *p_sk) const;
+
+	TypedArray<SMGroup> groups;
+	TypedArray<SMCollider> colliders;
+	float substep_hz = 240.0f;
+	int max_substeps = 8;
+	int iterations = 1;
+	Vector3 gravity = Vector3(0, -9.8f, 0);
+	float teleport_distance = 1.0f;
+	float teleport_angle_degrees = 60.0f;
+	TeleportMode teleport_mode = TELEPORT_RESET;
+	bool extrapolate = true;
+	String center_bone;
+	Vector3 external_force;
+	Vector3 wind_velocity;
+	float wind_turbulence = 0.0f;
+	float wind_frequency = 0.6f;
+	bool use_wind_nodes = true;
+
+	sm::System sys_;
+	std::vector<GroupMap> maps_;
+	std::vector<ChainMap> chains_;
+	std::vector<int> collider_bones_;
+	std::vector<Ref<SMCollider>> collider_refs_;
+	int center_bone_index_ = -1;
+	float scale_ = 1.0f;
+	bool dirty_ = true;
+	bool built_ = false;
+	Vector3 pending_impulse_;
+	bool reset_requested_ = false;
+	uint64_t frames_ = 0;
+	double last_read_usec_ = 0.0, last_solve_usec_ = 0.0, last_write_usec_ = 0.0;
+	String build_message_;
+};
+
+} // namespace godot
+
+VARIANT_ENUM_CAST(SecondaryMotion::TeleportMode);

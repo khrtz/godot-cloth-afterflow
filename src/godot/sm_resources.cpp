@@ -1,0 +1,399 @@
+#include "sm_resources.h"
+
+#include <godot_cpp/core/class_db.hpp>
+
+namespace godot {
+
+#define SM_BIND_FLOAT(cls, name, hint)                                                                       \
+	ClassDB::bind_method(D_METHOD("set_" #name, "value"), &cls::set_##name);                                 \
+	ClassDB::bind_method(D_METHOD("get_" #name), &cls::get_##name);                                          \
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, #name, PROPERTY_HINT_RANGE, hint), "set_" #name, "get_" #name);
+
+#define SM_BIND_CURVE(cls, name)                                                                             \
+	ClassDB::bind_method(D_METHOD("set_" #name, "curve"), &cls::set_##name);                                 \
+	ClassDB::bind_method(D_METHOD("get_" #name), &cls::get_##name);                                          \
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, #name, PROPERTY_HINT_RESOURCE_TYPE, "Curve"), "set_" #name, "get_" #name);
+
+// ---------------------------------------------------------------------------------------------
+// SMProfile
+
+float SMProfile::sample(const Ref<Curve> &p_curve, float p_base, float p_t) {
+	if (p_curve.is_null()) {
+		return p_base;
+	}
+	return p_base * float(p_curve->sample_baked(p_t));
+}
+
+void SMProfile::_bind_methods() {
+	ADD_GROUP("Per Joint (root to tip)", "");
+	SM_BIND_FLOAT(SMProfile, stiffness, "0,20,0.01,or_greater,suffix:Hz")
+	SM_BIND_CURVE(SMProfile, stiffness_curve)
+	SM_BIND_FLOAT(SMProfile, drag, "0,20,0.01,or_greater,suffix:1/s")
+	SM_BIND_CURVE(SMProfile, drag_curve)
+	SM_BIND_FLOAT(SMProfile, gravity_scale, "-2,4,0.01,or_greater,or_less")
+	SM_BIND_CURVE(SMProfile, gravity_curve)
+	SM_BIND_FLOAT(SMProfile, radius, "0,0.3,0.001,or_greater,suffix:m")
+	SM_BIND_CURVE(SMProfile, radius_curve)
+	SM_BIND_FLOAT(SMProfile, angle_limit_degrees, "0,180,0.1,suffix:deg")
+	SM_BIND_CURVE(SMProfile, angle_limit_curve)
+	SM_BIND_FLOAT(SMProfile, tether, "0,2,0.001,or_greater,suffix:m")
+	SM_BIND_CURVE(SMProfile, tether_curve)
+	SM_BIND_FLOAT(SMProfile, backstop, "-1,0.5,0.001,or_greater,suffix:m")
+	SM_BIND_CURVE(SMProfile, backstop_curve)
+	SM_BIND_FLOAT(SMProfile, wind_scale, "0,4,0.01,or_greater")
+	SM_BIND_CURVE(SMProfile, wind_curve)
+	SM_BIND_FLOAT(SMProfile, weight, "0,1,0.01")
+	SM_BIND_CURVE(SMProfile, weight_curve)
+	SM_BIND_FLOAT(SMProfile, mass, "0.01,10,0.01,or_greater")
+	SM_BIND_CURVE(SMProfile, mass_curve)
+	SM_BIND_FLOAT(SMProfile, friction, "0,1,0.01")
+	ADD_GROUP("Constraints", "");
+	SM_BIND_FLOAT(SMProfile, stretch_compliance, "0,0.01,0.000001,or_greater")
+	SM_BIND_FLOAT(SMProfile, max_stretch, "0,1,0.001")
+	SM_BIND_FLOAT(SMProfile, link_compliance, "0,0.01,0.000001,or_greater")
+	SM_BIND_FLOAT(SMProfile, link_max_stretch, "0,1,0.001")
+	SM_BIND_FLOAT(SMProfile, link_max_compress, "0,1,0.001")
+	SM_BIND_FLOAT(SMProfile, diagonal_compliance, "0,0.01,0.000001,or_greater")
+	SM_BIND_FLOAT(SMProfile, twist_to_surface, "0,1,0.01")
+	ADD_GROUP("Inertia", "");
+	SM_BIND_FLOAT(SMProfile, follow_move, "0,1,0.01")
+	SM_BIND_FLOAT(SMProfile, follow_rotate, "0,1,0.01")
+	SM_BIND_FLOAT(SMProfile, max_move_speed, "0,20,0.01,or_greater,suffix:m/s")
+	SM_BIND_FLOAT(SMProfile, max_rotate_speed_degrees, "0,2000,1,or_greater,suffix:deg/s")
+	SM_BIND_FLOAT(SMProfile, max_particle_speed, "0,50,0.01,or_greater,suffix:m/s")
+	ClassDB::bind_method(D_METHOD("to_dict"), &SMProfile::to_dict);
+	ClassDB::bind_method(D_METHOD("from_dict", "dict"), &SMProfile::from_dict);
+}
+
+static const char *kProfileFloats[] = {
+	"stiffness", "drag", "gravity_scale", "radius", "angle_limit_degrees", "tether", "backstop", "wind_scale",
+	"weight", "mass", "friction", "stretch_compliance", "max_stretch", "link_compliance", "link_max_stretch",
+	"link_max_compress", "diagonal_compliance", "follow_move", "follow_rotate", "max_move_speed",
+	"max_rotate_speed_degrees", "max_particle_speed", "twist_to_surface"
+};
+static const char *kProfileCurves[] = {
+	"stiffness_curve", "drag_curve", "gravity_curve", "radius_curve", "angle_limit_curve", "tether_curve",
+	"backstop_curve", "wind_curve", "weight_curve", "mass_curve"
+};
+
+// Curves are stored as a list of [x, y] points (linear between them in the JSON sense; Godot's
+// tangents are set to linear).
+static Array curve_to_array(const Ref<Curve> &p_curve) {
+	Array a;
+	for (int i = 0; i < p_curve->get_point_count(); i++) {
+		const Vector2 p = p_curve->get_point_position(i);
+		Array pt;
+		pt.push_back(p.x);
+		pt.push_back(p.y);
+		a.push_back(pt);
+	}
+	return a;
+}
+
+static Ref<Curve> curve_from_array(const Array &p_points) {
+	Ref<Curve> c;
+	c.instantiate();
+	float lo = 0.0f, hi = 1.0f;
+	for (int i = 0; i < p_points.size(); i++) {
+		const Array pt = p_points[i];
+		if (pt.size() >= 2) {
+			lo = std::min(lo, float(pt[1]));
+			hi = std::max(hi, float(pt[1]));
+		}
+	}
+	c->set_min_value(lo);
+	c->set_max_value(hi);
+	for (int i = 0; i < p_points.size(); i++) {
+		const Array pt = p_points[i];
+		if (pt.size() >= 2) {
+			c->add_point(Vector2(float(pt[0]), float(pt[1])), 0, 0, Curve::TANGENT_LINEAR, Curve::TANGENT_LINEAR);
+		}
+	}
+	return c;
+}
+
+Dictionary SMProfile::to_dict() const {
+	Dictionary d;
+	for (const char *k : kProfileFloats) {
+		d[k] = get(k);
+	}
+	for (const char *k : kProfileCurves) {
+		const Ref<Curve> c = get(k);
+		if (c.is_valid()) {
+			d[k] = curve_to_array(c);
+		}
+	}
+	return d;
+}
+
+void SMProfile::from_dict(const Dictionary &p_dict) {
+	for (const char *k : kProfileFloats) {
+		if (p_dict.has(k)) {
+			set(k, float(p_dict[k]));
+		}
+	}
+	for (const char *k : kProfileCurves) {
+		if (p_dict.has(k)) {
+			set(k, curve_from_array(p_dict[k]));
+		}
+	}
+	version++;
+	emit_changed();
+}
+
+// ---------------------------------------------------------------------------------------------
+// SMGroup
+
+void SMGroup::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_group_name", "value"), &SMGroup::set_group_name);
+	ClassDB::bind_method(D_METHOD("get_group_name"), &SMGroup::get_group_name);
+	ClassDB::bind_method(D_METHOD("set_root_pattern", "value"), &SMGroup::set_root_pattern);
+	ClassDB::bind_method(D_METHOD("get_root_pattern"), &SMGroup::get_root_pattern);
+	ClassDB::bind_method(D_METHOD("set_member_pattern", "value"), &SMGroup::set_member_pattern);
+	ClassDB::bind_method(D_METHOD("get_member_pattern"), &SMGroup::get_member_pattern);
+	ClassDB::bind_method(D_METHOD("set_root_bones", "value"), &SMGroup::set_root_bones);
+	ClassDB::bind_method(D_METHOD("get_root_bones"), &SMGroup::get_root_bones);
+	ClassDB::bind_method(D_METHOD("set_kind", "value"), &SMGroup::set_kind);
+	ClassDB::bind_method(D_METHOD("get_kind"), &SMGroup::get_kind);
+	ClassDB::bind_method(D_METHOD("set_order_by_angle", "value"), &SMGroup::set_order_by_angle);
+	ClassDB::bind_method(D_METHOD("get_order_by_angle"), &SMGroup::get_order_by_angle);
+	ClassDB::bind_method(D_METHOD("set_end_length", "value"), &SMGroup::set_end_length);
+	ClassDB::bind_method(D_METHOD("get_end_length"), &SMGroup::get_end_length);
+	ClassDB::bind_method(D_METHOD("set_backstop_bone", "value"), &SMGroup::set_backstop_bone);
+	ClassDB::bind_method(D_METHOD("get_backstop_bone"), &SMGroup::get_backstop_bone);
+	ClassDB::bind_method(D_METHOD("set_link_diagonal", "value"), &SMGroup::set_link_diagonal);
+	ClassDB::bind_method(D_METHOD("get_link_diagonal"), &SMGroup::get_link_diagonal);
+	ClassDB::bind_method(D_METHOD("set_edge_collision", "value"), &SMGroup::set_edge_collision);
+	ClassDB::bind_method(D_METHOD("get_edge_collision"), &SMGroup::get_edge_collision);
+	ClassDB::bind_method(D_METHOD("set_self_collision", "value"), &SMGroup::set_self_collision);
+	ClassDB::bind_method(D_METHOD("get_self_collision"), &SMGroup::get_self_collision);
+	ClassDB::bind_method(D_METHOD("set_collision_mask", "value"), &SMGroup::set_collision_mask);
+	ClassDB::bind_method(D_METHOD("get_collision_mask"), &SMGroup::get_collision_mask);
+	ClassDB::bind_method(D_METHOD("set_mutual_layer", "value"), &SMGroup::set_mutual_layer);
+	ClassDB::bind_method(D_METHOD("get_mutual_layer"), &SMGroup::get_mutual_layer);
+	ClassDB::bind_method(D_METHOD("set_influence", "value"), &SMGroup::set_influence);
+	ClassDB::bind_method(D_METHOD("get_influence"), &SMGroup::get_influence);
+	ClassDB::bind_method(D_METHOD("set_enabled", "value"), &SMGroup::set_enabled);
+	ClassDB::bind_method(D_METHOD("get_enabled"), &SMGroup::get_enabled);
+	ClassDB::bind_method(D_METHOD("set_profile", "value"), &SMGroup::set_profile);
+	ClassDB::bind_method(D_METHOD("get_profile"), &SMGroup::get_profile);
+	ClassDB::bind_method(D_METHOD("to_dict"), &SMGroup::to_dict);
+	ClassDB::bind_method(D_METHOD("from_dict", "dict"), &SMGroup::from_dict);
+
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "group_name"), "set_group_name", "get_group_name");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "enabled"), "set_enabled", "get_enabled");
+	ADD_GROUP("Bones", "");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "root_pattern"), "set_root_pattern", "get_root_pattern");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "member_pattern"), "set_member_pattern", "get_member_pattern");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "root_bones"), "set_root_bones", "get_root_bones");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "kind", PROPERTY_HINT_ENUM, "Auto,Chains,Ring,Sheet"), "set_kind", "get_kind");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "order_by_angle"), "set_order_by_angle", "get_order_by_angle");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "end_length", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:m"), "set_end_length", "get_end_length");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "backstop_bone"), "set_backstop_bone", "get_backstop_bone");
+	ADD_GROUP("Constraints", "");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "link_diagonal"), "set_link_diagonal", "get_link_diagonal");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "edge_collision"), "set_edge_collision", "get_edge_collision");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "self_collision"), "set_self_collision", "get_self_collision");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "collision_mask", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_collision_mask", "get_collision_mask");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "mutual_layer", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_mutual_layer", "get_mutual_layer");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "influence", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_influence", "get_influence");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "profile", PROPERTY_HINT_RESOURCE_TYPE, "SMProfile"), "set_profile", "get_profile");
+
+	BIND_ENUM_CONSTANT(KIND_AUTO);
+	BIND_ENUM_CONSTANT(KIND_CHAINS);
+	BIND_ENUM_CONSTANT(KIND_RING);
+	BIND_ENUM_CONSTANT(KIND_SHEET);
+}
+
+static const char *kKindNames[] = { "auto", "chains", "ring", "sheet" };
+
+Dictionary SMGroup::to_dict() const {
+	Dictionary d;
+	d["name"] = group_name;
+	d["root"] = root_pattern;
+	d["member"] = member_pattern;
+	if (!root_bones.is_empty()) {
+		d["root_bones"] = root_bones;
+	}
+	d["kind"] = kKindNames[int(kind)];
+	d["order_by_angle"] = order_by_angle;
+	d["end_length"] = end_length;
+	if (!backstop_bone.is_empty()) {
+		d["backstop_bone"] = backstop_bone;
+	}
+	d["link_diagonal"] = link_diagonal;
+	d["edge_collision"] = edge_collision;
+	d["self_collision"] = self_collision;
+	d["collision_mask"] = int64_t(collision_mask);
+	d["mutual_layer"] = int64_t(mutual_layer);
+	d["influence"] = influence;
+	d["enabled"] = enabled;
+	if (profile.is_valid()) {
+		d["profile"] = profile->to_dict();
+	}
+	return d;
+}
+
+void SMGroup::from_dict(const Dictionary &p_dict) {
+	group_name = p_dict.get("name", group_name);
+	root_pattern = p_dict.get("root", root_pattern);
+	member_pattern = p_dict.get("member", member_pattern);
+	if (p_dict.has("root_bones")) {
+		root_bones = PackedStringArray(p_dict["root_bones"]);
+	}
+	if (p_dict.has("kind")) {
+		const String k = String(p_dict["kind"]).to_lower();
+		for (int i = 0; i < 4; i++) {
+			if (k == kKindNames[i]) {
+				kind = Kind(i);
+			}
+		}
+	}
+	order_by_angle = p_dict.get("order_by_angle", order_by_angle);
+	end_length = p_dict.get("end_length", end_length);
+	backstop_bone = p_dict.get("backstop_bone", backstop_bone);
+	link_diagonal = p_dict.get("link_diagonal", link_diagonal);
+	edge_collision = p_dict.get("edge_collision", edge_collision);
+	self_collision = p_dict.get("self_collision", self_collision);
+	collision_mask = uint32_t(int64_t(p_dict.get("collision_mask", int64_t(collision_mask))));
+	mutual_layer = uint32_t(int64_t(p_dict.get("mutual_layer", int64_t(mutual_layer))));
+	influence = p_dict.get("influence", influence);
+	enabled = p_dict.get("enabled", enabled);
+	if (p_dict.has("profile")) {
+		if (profile.is_null()) {
+			profile.instantiate();
+		}
+		profile->from_dict(p_dict["profile"]);
+	}
+	bump();
+}
+
+// ---------------------------------------------------------------------------------------------
+// SMCollider
+
+void SMCollider::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_collider_name", "value"), &SMCollider::set_collider_name);
+	ClassDB::bind_method(D_METHOD("get_collider_name"), &SMCollider::get_collider_name);
+	ClassDB::bind_method(D_METHOD("set_bone", "value"), &SMCollider::set_bone);
+	ClassDB::bind_method(D_METHOD("get_bone"), &SMCollider::get_bone);
+	ClassDB::bind_method(D_METHOD("set_shape", "value"), &SMCollider::set_shape);
+	ClassDB::bind_method(D_METHOD("get_shape"), &SMCollider::get_shape);
+	ClassDB::bind_method(D_METHOD("set_radius", "value"), &SMCollider::set_radius);
+	ClassDB::bind_method(D_METHOD("get_radius"), &SMCollider::get_radius);
+	ClassDB::bind_method(D_METHOD("set_radius_end", "value"), &SMCollider::set_radius_end);
+	ClassDB::bind_method(D_METHOD("get_radius_end"), &SMCollider::get_radius_end);
+	ClassDB::bind_method(D_METHOD("set_height", "value"), &SMCollider::set_height);
+	ClassDB::bind_method(D_METHOD("get_height"), &SMCollider::get_height);
+	ClassDB::bind_method(D_METHOD("set_size", "value"), &SMCollider::set_size);
+	ClassDB::bind_method(D_METHOD("get_size"), &SMCollider::get_size);
+	ClassDB::bind_method(D_METHOD("set_offset", "value"), &SMCollider::set_offset);
+	ClassDB::bind_method(D_METHOD("get_offset"), &SMCollider::get_offset);
+	ClassDB::bind_method(D_METHOD("set_layer", "value"), &SMCollider::set_layer);
+	ClassDB::bind_method(D_METHOD("get_layer"), &SMCollider::get_layer);
+	ClassDB::bind_method(D_METHOD("set_enabled", "value"), &SMCollider::set_enabled);
+	ClassDB::bind_method(D_METHOD("get_enabled"), &SMCollider::get_enabled);
+	ClassDB::bind_method(D_METHOD("to_dict"), &SMCollider::to_dict);
+	ClassDB::bind_method(D_METHOD("from_dict", "dict"), &SMCollider::from_dict);
+
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "collider_name"), "set_collider_name", "get_collider_name");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "enabled"), "set_enabled", "get_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "bone"), "set_bone", "get_bone");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "shape", PROPERTY_HINT_ENUM, "Sphere,Capsule,Box,Plane"), "set_shape", "get_shape");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radius", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:m"), "set_radius", "get_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radius_end", PROPERTY_HINT_RANGE, "-1,1,0.001,or_greater,suffix:m"), "set_radius_end", "get_radius_end");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "height", PROPERTY_HINT_RANGE, "0,4,0.001,or_greater,suffix:m"), "set_height", "get_height");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "size", PROPERTY_HINT_NONE, "suffix:m"), "set_size", "get_size");
+	ADD_PROPERTY(PropertyInfo(Variant::TRANSFORM3D, "offset"), "set_offset", "get_offset");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "layer", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_layer", "get_layer");
+
+	BIND_ENUM_CONSTANT(SHAPE_SPHERE);
+	BIND_ENUM_CONSTANT(SHAPE_CAPSULE);
+	BIND_ENUM_CONSTANT(SHAPE_BOX);
+	BIND_ENUM_CONSTANT(SHAPE_PLANE);
+}
+
+static const char *kShapeNames[] = { "sphere", "capsule", "box", "plane" };
+
+static Array vec_to_array(const Vector3 &v) {
+	Array a;
+	a.push_back(v.x);
+	a.push_back(v.y);
+	a.push_back(v.z);
+	return a;
+}
+
+static Vector3 array_to_vec(const Variant &v, const Vector3 &def) {
+	if (v.get_type() == Variant::VECTOR3) {
+		return v;
+	}
+	const Array a = v;
+	if (a.size() < 3) {
+		return def;
+	}
+	return Vector3(float(a[0]), float(a[1]), float(a[2]));
+}
+
+Dictionary SMCollider::to_dict() const {
+	Dictionary d;
+	d["name"] = collider_name;
+	d["bone"] = bone;
+	d["shape"] = kShapeNames[int(shape)];
+	d["radius"] = radius;
+	if (radius_end >= 0.0f) {
+		d["radius_end"] = radius_end;
+	}
+	d["height"] = height;
+	d["size"] = vec_to_array(size);
+	d["offset"] = vec_to_array(offset.origin);
+	d["rotation_degrees"] = vec_to_array(offset.basis.get_euler() * (180.0 / Math::PI));
+	d["layer"] = int64_t(layer);
+	d["enabled"] = enabled;
+	return d;
+}
+
+void SMCollider::from_dict(const Dictionary &p_dict) {
+	collider_name = p_dict.get("name", collider_name);
+	bone = p_dict.get("bone", bone);
+	if (p_dict.has("shape")) {
+		const String s = String(p_dict["shape"]).to_lower();
+		for (int i = 0; i < 4; i++) {
+			if (s == kShapeNames[i]) {
+				shape = Shape(i);
+			}
+		}
+	}
+	radius = p_dict.get("radius", radius);
+	radius_end = p_dict.get("radius_end", radius_end);
+	height = p_dict.get("height", height);
+	if (p_dict.has("size")) {
+		size = array_to_vec(p_dict["size"], size);
+	}
+	Vector3 euler;
+	if (p_dict.has("rotation_degrees")) {
+		euler = array_to_vec(p_dict["rotation_degrees"], Vector3()) * (Math::PI / 180.0);
+	}
+	offset = Transform3D(Basis::from_euler(euler), p_dict.has("offset") ? array_to_vec(p_dict["offset"], Vector3()) : Vector3());
+	layer = uint32_t(int64_t(p_dict.get("layer", int64_t(layer))));
+	enabled = p_dict.get("enabled", enabled);
+	emit_changed();
+}
+
+// ---------------------------------------------------------------------------------------------
+// SMPreset
+
+Ref<SMProfile> SMPreset::get_profile(const String &p_group) const {
+	if (!profiles.has(p_group)) {
+		return Ref<SMProfile>();
+	}
+	return profiles[p_group];
+}
+
+void SMPreset::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_profiles", "value"), &SMPreset::set_profiles);
+	ClassDB::bind_method(D_METHOD("get_profiles"), &SMPreset::get_profiles);
+	ClassDB::bind_method(D_METHOD("set_profile", "group", "profile"), &SMPreset::set_profile);
+	ClassDB::bind_method(D_METHOD("get_profile", "group"), &SMPreset::get_profile);
+	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "profiles"), "set_profiles", "get_profiles");
+}
+
+} // namespace godot

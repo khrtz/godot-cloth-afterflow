@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install SCons
+        run: python -m pip install scons
+
+      - name: Build the extension (debug and release) and the core tests
+        run: |
+          scons -j4 platform=${{ matrix.platform }} target=template_debug
+          scons -j4 platform=${{ matrix.platform }} target=template_release tests=yes
+
+      - name: Core unit tests (doctest)
+        shell: bash
+        run: ./build/tests/sm_core_tests*
+
+      - name: Download Godot 4.7 (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/4.7-stable/Godot_v4.7-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          mv Godot_v4.7-stable_linux.x86_64 godot
+          chmod +x godot
+          ./godot --version
+
+      - name: Godot headless tests (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          ./godot --headless --path . --import || true
+          ./godot --headless --path . -s tests/godot/smoke.gd
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: secondary_motion-${{ matrix.platform }}
+          path: addons/secondary_motion/bin/*.${{ matrix.platform == 'windows' && 'dll' || 'so' }}

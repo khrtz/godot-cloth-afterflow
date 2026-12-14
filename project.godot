@@ -1,0 +1,13 @@
+; Engine configuration file.
+; This project holds the addon, the measuring harness and the tests.
+
+config_version=5
+
+[application]
+
+config/name="godot-secondary-motion"
+config/features=PackedStringArray("4.7")
+
+[physics]
+
+common/physics_ticks_per_second=60

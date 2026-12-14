@@ -1,0 +1,25 @@
+# Godot
+.godot/
+*.import
+*.tmp
+# build
+build/
+*.obj
+*.o
+*.os
+*.exp
+*.lib
+*.pdb
+*.ilk
+*.a
+.sconsign*.dblite
+thirdparty/godot-cpp/bin/
+thirdparty/godot-cpp/gen/
+# outputs of the harness, renders and the character build (large, regenerable)
+out/
+*.blend
+*.blend1
+# Python
+__pycache__/
+*.pyc
+.venv/

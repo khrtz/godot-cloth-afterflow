@@ -1,0 +1,258 @@
+// XPBD solver for bone chains (hair, skirts, capes, accessories). Engine independent.
+//
+// One System holds everything that moves together with one character: groups of chains, colliders,
+// the inertia settings and the fixed internal time step. The engine layer fills the per-frame inputs
+// (animated particle positions and bone rotations, collider transforms, the character's root
+// transform) once per frame, calls advance(dt) and reads the output bone rotations back.
+//
+// Time: a fixed internal step h (default 1/240 s). Frame time is accumulated and the solver runs as
+// many whole steps as fit. Inputs are interpolated between the previous and the current frame for
+// every step, so the result does not depend on the frame rate (up to the interpolation of the input).
+//
+// References: M. Macklin, M. Mueller, N. Chentanez, "XPBD: Position-Based Simulation of Compliant
+// Constrained Dynamics", MIG 2016. M. Macklin et al., "Small Steps in Physics Simulation", SCA 2019.
+#pragma once
+
+#include "sm_math.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace sm {
+
+enum class GroupKind : uint8_t {
+	Chains = 0, // independent chains (hair strands, ribbons, tails)
+	Ring = 1, // chains around a closed loop (skirt): neighbours are linked, the last links to the first
+	Sheet = 2, // chains side by side in an open sheet (cape): neighbours are linked, no wrap
+};
+
+enum class ColliderShape : uint8_t {
+	Sphere = 0, // centre at the collider origin, radius_a
+	Capsule = 1, // segment from (0, -half_height, 0) to (0, +half_height, 0); radius_a at -Y, radius_b at +Y
+	Box = 2, // centred box, half_extents
+	Plane = 3, // infinite plane through the origin, normal +Y (particles stay on the +Y side)
+};
+
+enum class TeleportMode : uint8_t {
+	Reset = 0, // put every particle on the animated pose, velocities zero
+	Keep = 1, // carry the particles rigidly with the root (keep the current swing)
+};
+
+// Values for one dynamic particle (the joint of a chain bone, or the tip). Filled by the engine layer
+// from per-group base values and root-to-tip curves.
+struct ParticleParams {
+	float inv_mass = 1.0f;
+	float radius = 0.02f; // collision radius (m)
+	float drag = 1.0f; // velocity damping (1/s): v *= exp(-drag * h)
+	float stiffness = 2.0f; // shape restoring frequency (Hz) towards the animated shape; 0 = off
+	float angle_limit = 0.0f; // largest angle (rad) from the animated direction; 0 = off
+	float tether = 0.0f; // largest distance (m) from the animated position; 0 = off
+	float gravity_scale = 1.0f;
+	float wind_scale = 1.0f;
+	float friction = 0.3f; // Coulomb-like friction on colliders (0..1)
+	float backstop = -1.0f; // how far (m) the particle may go inside its animated position; < 0 = off
+	float weight = 1.0f; // physics weight of the bone that ends at this particle (0 = animation only)
+};
+
+struct GroupSettings {
+	GroupKind kind = GroupKind::Chains;
+	// stretch of the chain segments
+	float stretch_compliance = 0.0f; // m/N with unit mass; 0 = rigid
+	float max_stretch = 0.05f; // hard upper limit, fraction of the rest length
+	// links between neighbouring chains (Ring / Sheet)
+	float link_compliance = 1e-5f;
+	float link_max_stretch = 0.10f; // allowed stretch before the link pulls (fraction)
+	float link_max_compress = 0.6f; // allowed shrinking before the link pushes (fraction): cloth folds
+	bool link_diagonal = true; // shear links (row j to row j+1 of the neighbour)
+	float diagonal_compliance = 1e-4f;
+	// inertia (fraction of the root motion that the particles simply follow)
+	float follow_move = 0.6f; // 0 = world space, 1 = moves rigidly with the root
+	float follow_rotate = 0.6f;
+	float max_move_speed = 4.0f; // m/s of root motion the particles feel at most; the rest is followed
+	float max_rotate_speed = 6.0f; // rad/s, same for turning
+	float max_particle_speed = 8.0f; // m/s relative to the root
+	// collisions
+	uint32_t collision_mask = 0xFFFFFFFFu;
+	bool edge_collision = true; // chain segments and links against spheres and capsules
+	bool self_collision = false; // particles of non-neighbouring chains keep apart
+	uint32_t mutual_layer = 0; // groups that share a bit here collide with each other's particles
+	// output
+	float twist_to_surface = 1.0f; // Ring / Sheet: turn the bones so the cloth surface does not flip
+	float influence = 1.0f; // physics weight of the whole group
+	bool backstop_enabled = false; // uses the group's backstop frame input (axis along its +Y)
+};
+
+struct ColliderDesc {
+	ColliderShape shape = ColliderShape::Sphere;
+	float radius_a = 0.05f;
+	float radius_b = 0.05f;
+	float half_height = 0.1f;
+	Vec3 half_extents = Vec3(0.1f, 0.1f, 0.1f);
+	uint32_t layer = 1;
+	bool enabled = true;
+};
+
+struct SystemSettings {
+	float step = 1.0f / 240.0f; // internal time step (s)
+	int max_substeps = 8; // per frame; frame time beyond this is dropped (no explosion after a hitch)
+	int iterations = 1; // constraint + collision passes per step (small steps: 1)
+	Vec3 gravity = Vec3(0.0f, -9.8f, 0.0f);
+	float teleport_distance = 1.0f; // root jump in one frame that resets (m); <= 0 = off
+	float teleport_angle = 1.0471976f; // root turn in one frame that resets (rad); <= 0 = off
+	TeleportMode teleport_mode = TeleportMode::Reset;
+	bool extrapolate = true; // carry the last step's state to the frame time (removes up to one step of lag)
+};
+
+struct WindState {
+	Vec3 velocity; // m/s, acceleration given to particles with wind_scale 1
+	float turbulence = 0.0f; // 0..1, relative strength of the gusts
+	float frequency = 0.6f; // Hz of the gusts
+};
+
+struct Stats {
+	int substeps = 0;
+	bool reset = false;
+	bool teleported = false;
+	int contacts = 0;
+};
+
+class System {
+public:
+	System() = default;
+
+	// ----- building (call clear(), add groups, chains and colliders, then finalize()) -----
+	void clear();
+	int add_group(const GroupSettings &settings);
+	// A chain of bone_count bones: bone_count + 1 particles (the head of every bone plus the tip).
+	// The first particle (head of the first bone) follows the animation. Returns the chain index.
+	int add_chain(int group, int bone_count);
+	int add_collider(const ColliderDesc &desc);
+	void finalize();
+
+	SystemSettings &settings() { return settings_; }
+	const SystemSettings &settings() const { return settings_; }
+	GroupSettings &group(int g) { return groups_[g].settings; }
+	const GroupSettings &group(int g) const { return groups_[g].settings; }
+	ColliderDesc &collider(int c) { return colliders_[c].desc; }
+	int group_count() const { return int(groups_.size()); }
+	int chain_count() const { return int(chains_.size()); }
+	int collider_count() const { return int(colliders_.size()); }
+	int particle_count() const { return int(x_.size()); }
+	int bone_count() const { return int(bone_chain_.size()); }
+
+	// Particle p of chain c (0 = head of the first bone, bone_count = tip).
+	int chain_first_particle(int c) const { return chains_[c].first_particle; }
+	int chain_particle_count(int c) const { return chains_[c].count; }
+	int chain_first_bone(int c) const { return chains_[c].first_bone; }
+	int chain_group(int c) const { return chains_[c].group; }
+	ParticleParams &params(int particle) { return params_[particle]; }
+	int link_count() const { return int(links_.size()); }
+	void link(int i, int &a, int &b, bool &diagonal) const {
+		a = links_[i].a;
+		b = links_[i].b;
+		diagonal = links_[i].diagonal;
+	}
+
+	// ----- per-frame input (current frame; the previous frame is kept internally) -----
+	Vec3 &anim_position(int particle) { return anim_cur_[particle]; } // world space
+	Quat &anim_rotation(int bone) { return anim_rot_cur_[bone]; } // world space, bone basis
+	Xform &collider_transform(int c) { return colliders_[c].cur; }
+	Xform &root_transform() { return root_cur_; }
+	Xform &backstop_frame(int g) { return groups_[g].backstop_cur; }
+	Vec3 &external_acceleration() { return external_; }
+	WindState &wind() { return wind_; }
+
+	// Adds a velocity change (m/s) to every simulated particle (an impulse: a hit, a landing).
+	void add_velocity(const Vec3 &dv) {
+		for (size_t i = 0; i < v_.size(); i++) {
+			if (w_[i] > 0.0f) {
+				v_[i] += dv;
+			}
+		}
+	}
+	// Snap to the animated pose on the next advance() (no one-frame delay).
+	void reset() { reset_pending_ = true; }
+	// Advance by one frame of length dt (s).
+	void advance(float dt);
+
+	// ----- output -----
+	const Vec3 &position(int particle) const { return x_[particle]; } // simulation state (world)
+	const Vec3 &output_position(int particle) const { return out_x_[particle]; } // shown pose (world)
+	const Quat &output_rotation(int bone) const { return out_rot_[bone]; } // world
+	const Vec3 &velocity(int particle) const { return v_[particle]; }
+	const Stats &stats() const { return stats_; }
+	double sim_time() const { return sim_time_; }
+
+private:
+	struct Group {
+		GroupSettings settings;
+		int first_chain = 0;
+		int chain_count = 0;
+		Xform backstop_prev, backstop_cur, backstop_step;
+	};
+	struct Chain {
+		int group = 0;
+		int first_particle = 0;
+		int count = 0; // particles (bones + 1)
+		int first_bone = 0;
+		int index_in_group = 0;
+	};
+	struct Collider {
+		ColliderDesc desc;
+		Xform prev, cur, step0, step1, last; // last = pose at the end of the last solved step
+	};
+	struct Link {
+		int a = 0, b = 0;
+		int group = 0;
+		bool diagonal = false;
+	};
+
+	void snap_to_animation();
+	void substep(float s0, float s1, float h);
+	void apply_inertia(const Xform &c0, const Xform &c1, float h);
+	void predict(float h);
+	void solve_constraints(float h);
+	void solve_collisions(bool record_contacts);
+	void update_velocities(float h);
+	void solve_self_collisions();
+	void compute_output(float extra_time, float last_h);
+	void collide_point(int p, const Collider &col, bool record);
+	void collide_edge(int a, int b, const Collider &col);
+	float collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &col, float r, Vec3 &out_push) const;
+
+	SystemSettings settings_;
+	std::vector<Group> groups_;
+	std::vector<Chain> chains_;
+	std::vector<Collider> colliders_;
+	std::vector<Link> links_;
+
+	// particles (SoA)
+	std::vector<Vec3> x_, v_, x_prev_, out_x_;
+	std::vector<Vec3> anim_prev_, anim_cur_, anim_step_;
+	std::vector<float> w_; // inverse mass, 0 = kinematic
+	std::vector<ParticleParams> params_;
+	std::vector<int> particle_chain_;
+	std::vector<int> particle_index_; // index along the chain
+	std::vector<float> contact_push_; // normal correction this step (for friction)
+	std::vector<Vec3> contact_normal_;
+	std::vector<Vec3> felt_velocity_; // velocity of the felt root motion this step
+
+	// bones (one per chain segment)
+	std::vector<Quat> anim_rot_prev_, anim_rot_cur_, out_rot_;
+	std::vector<int> bone_chain_;
+
+	Xform root_prev_, root_cur_;
+	Xform last_step_root_; // root at the time of the last solved step
+	Xform prev_step_root_;
+	Vec3 external_;
+	WindState wind_;
+	Stats stats_;
+	double accumulator_ = 0.0;
+	double sim_time_ = 0.0;
+	bool initialized_ = false;
+	bool reset_pending_ = true;
+	bool finalized_ = false;
+	std::vector<int> scratch_cells_;
+};
+
+} // namespace sm
