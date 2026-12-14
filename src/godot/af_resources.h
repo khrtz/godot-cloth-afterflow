@@ -72,6 +72,13 @@ public:
 	AF_FLOAT(link_max_stretch, 0.10f)
 	AF_FLOAT(link_max_compress, 0.6f)
 	AF_FLOAT(diagonal_compliance, 1e-4f)
+	AF_FLOAT(top_length, 0.0f) // m below each root where the segments may stretch up to top_max_stretch
+	AF_FLOAT(top_max_stretch, 0.10f)
+	AF_FLOAT(bend_compliance, 0.1f) // surface bending of Ring / Sheet groups (rad per unit force; < 0 = off)
+	AF_FLOAT(compress_compliance, 1e-4f) // cloth mesh: triangle edges shorter than at rest (soft: folds)
+	AF_FLOAT(tether_slack, 0.1f) // cloth mesh: room over the geodesic rest distance from the fixed row; < 0 = off
+	AF_FLOAT(hoop_stretch, 0.25f) // cloth mesh: edges across the rows are free up to this fraction over their rest length (pleats opening)
+	AF_FLOAT(shear_range, 0.15f) // cloth mesh: diagonals are free within this fraction of their rest length
 	AF_FLOAT(gravity_falloff, 0.0f)
 	AF_FLOAT(follow_move, 0.6f)
 	AF_FLOAT(follow_rotate, 0.6f)
@@ -117,6 +124,11 @@ public:
 	PackedStringArray sync_bones;
 	float sync_strength = 0.0f;
 	float sync_spread_degrees = 110.0f; // chains further round the group's centre from a bone are not moved
+	int collision_subdivisions = 1; // Ring / Sheet: particles per bone (collision particles between the joints, no extra bones)
+	// Ring / Sheet: solve the lattice as a cloth mesh (one particle per bone, the bones are placed on
+	// the particles, so the mesh skinned to them shows stretch); for skirts
+	bool cloth_mesh = false;
+	int cloth_passes = 2; // cloth mesh: passes over the triangle edges per step
 	bool link_diagonal = true;
 	bool edge_collision = true;
 	bool self_collision = false;
@@ -163,6 +175,12 @@ public:
 	bool get_self_collision() const { return self_collision; }
 	void set_collision_mask(uint32_t p_v) { collision_mask = p_v; emit_changed(); }
 	uint32_t get_collision_mask() const { return collision_mask; }
+	void set_cloth_mesh(bool p_v) { cloth_mesh = p_v; bump(); }
+	bool get_cloth_mesh() const { return cloth_mesh; }
+	void set_cloth_passes(int p_v) { cloth_passes = p_v < 1 ? 1 : p_v; emit_changed(); }
+	int get_cloth_passes() const { return cloth_passes; }
+	void set_collision_subdivisions(int p_v) { collision_subdivisions = p_v < 1 ? 1 : p_v; bump(); }
+	int get_collision_subdivisions() const { return collision_subdivisions; }
 	void set_outside_of(const PackedStringArray &p_v) { outside_of = p_v; bump(); }
 	PackedStringArray get_outside_of() const { return outside_of; }
 	void set_mutual_layer(uint32_t p_v) { mutual_layer = p_v; emit_changed(); }
@@ -188,6 +206,12 @@ public:
 		SHAPE_BOX = 2,
 		SHAPE_PLANE = 3, // normal = local +Y of the offset
 	};
+	// the side of this shape a skirt's or a cape's cloth belongs on (one-sided collision)
+	enum ClothSide {
+		CLOTH_SIDE_ROOT = 0, // the side the cloth hangs from (limbs)
+		CLOTH_SIDE_RADIAL = 1, // away from the group's axis (the body under the cloth)
+		CLOTH_SIDE_NEAREST = 2, // the nearest way out
+	};
 
 protected:
 	static void _bind_methods();
@@ -202,8 +226,11 @@ public:
 	Vector3 size = Vector3(0.2f, 0.2f, 0.2f); // box
 	Transform3D offset; // in the bone's frame
 	uint32_t layer = 1;
+	ClothSide cloth_side = CLOTH_SIDE_ROOT;
 	bool enabled = true;
 
+	void set_cloth_side(ClothSide p_v) { cloth_side = p_v; emit_changed(); }
+	ClothSide get_cloth_side() const { return cloth_side; }
 	void set_collider_name(const String &p_v) { collider_name = p_v; emit_changed(); }
 	String get_collider_name() const { return collider_name; }
 	void set_bone(const String &p_v) { bone = p_v; emit_changed(); }
@@ -247,3 +274,4 @@ public:
 
 VARIANT_ENUM_CAST(AFGroup::Kind);
 VARIANT_ENUM_CAST(AFCollider::Shape);
+VARIANT_ENUM_CAST(AFCollider::ClothSide);

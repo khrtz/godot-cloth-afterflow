@@ -16,6 +16,9 @@ const GROUP_VOLUMES := {
 	"hair": ["torso", "flank_l", "flank_r", "shoulders", "neck", "upperarm_l", "upperarm_r"],
 	"cape": ["torso", "flank_l", "flank_r", "shoulders", "waist", "hips", "thigh_l", "thigh_r", "shin_l", "shin_r", "upperarm_l", "upperarm_r", "forearm_l", "forearm_r"],
 }
+## Shapes of the body under the cloth (pushed out from the cloth's axis); the limbs push to the
+## side the cloth hangs from.
+const RADIAL := ["hips", "waist", "torso", "flank_l", "flank_r", "shoulders", "neck", "head"]
 const LAYER := {
 	"thigh_l": 1, "thigh_r": 1, "shin_l": 1, "shin_r": 1, "knee_l": 1, "knee_r": 1, "hips": 1,
 	"torso": 2, "flank_l": 2, "flank_r": 2, "shoulders": 2, "neck": 2, "head": 2,
@@ -66,6 +69,8 @@ static func build_afterflow(fig, opts := {}) -> Node:
 		c.collider_name = v["name"]
 		c.bone = fig.skeleton.get_bone_name(v["bone"])
 		c.layer = LAYER[v["name"]]
+		if v["name"] in RADIAL:
+			c.cloth_side = 1   # body under the cloth: out from the group's axis
 		if v["shape"] == "sphere":
 			c.shape = 0
 			c.radius = v["ra"]

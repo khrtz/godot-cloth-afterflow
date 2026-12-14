@@ -7,6 +7,9 @@ extends RefCounted
 ##           its root (the root is animated: a root inside a volume is the figure's, see root_in)
 ##   root_in deepest chain root inside those volumes (m): the cloth's attachment inside a flexed limb
 ##   corner  largest distance between neighbouring chains at the same row / the rest distance
+##   tri     skirt (a cloth mesh): largest length / rest length of the lattice's triangle edges (down
+##           the columns, across the rows, the diagonals) between bone heads; tri99 the 99th percentile
+##           of the edges in the frame
 ##   shape   mean angle between the shown and the animated segment directions (degrees)
 ##   fwd     mean forward offset of the tips from their animated position, figure frame (m)
 ##   jump    largest distance of a joint from its animated position (m)
@@ -20,6 +23,7 @@ var fig
 var groups: Array = []          # group names present
 var end_length := {}            # group -> end length used by the rigs
 var rest_dist := {}             # group -> Array[PackedFloat32Array] (pair, row)
+var tri_edges: Array = []       # skirt lattice edges: [c0, r0, c1, r1, rest]
 var frames: Array = []          # per frame: {t, label, groups: {g: {...}}, pos: PackedFloat32Array}
 var keep_positions := true
 var time := 0.0
@@ -50,6 +54,18 @@ func setup(p_fig, p_end_length: Dictionary) -> void:
 				r.append(a[j].distance_to(b[j]))
 			rows.append(r)
 		rest_dist[g] = rows
+	if fig.chains.has("skirt"):
+		var pts := _rest_points("skirt")
+		var n: int = pts.size()
+		var nr: int = fig.chains["skirt"][0].size()   # bone heads (the tip beyond the hem is not a lattice row)
+		for c in n:
+			var c1 := (c + 1) % n
+			for r in nr:
+				if r + 1 < nr:
+					tri_edges.append([c, r, c, r + 1, pts[c][r].distance_to(pts[c][r + 1])])
+					tri_edges.append([c1, r, c, r + 1, pts[c1][r].distance_to(pts[c][r + 1])])
+				if r >= 1:
+					tri_edges.append([c, r, c1, r, pts[c][r].distance_to(pts[c1][r])])
 
 
 func _rest_points(g: String) -> Array:
@@ -90,6 +106,7 @@ func sample(dt: float) -> void:
 		var edge := 0.0
 		var edge_at := ""
 		var root_in := 0.0
+		var root_in_at := ""
 		var shape_sum := 0.0
 		var shape_n := 0
 		var fwd := 0.0
@@ -130,6 +147,8 @@ func sample(dt: float) -> void:
 					var base := 0.0
 					if j == 1:
 						base = maxf(0.0, fig.depth_in(w, s[0]))
+						if base > root_in:
+							root_in_at = "%s c%d" % [vnames[wi], c]
 						root_in = maxf(root_in, base)
 					for u in [0.25, 0.5, 0.75]:
 						var de: float = fig.depth_in(w, s[j - 1].lerp(s[j], u)) - base
@@ -159,10 +178,23 @@ func sample(dt: float) -> void:
 							if de > edge:
 								edge = de
 								edge_at = "%s link c%d j%d" % [vnames[wi], k, j]
-		rec["groups"][g] = {"pen": pen, "pen_n": pen_n, "pen_at": pen_at, "edge": maxf(edge, 0.0), "edge_at": edge_at, "root_in": root_in, "corner": corner,
+		var tri := 0.0
+		var tri99 := 0.0
+		if g == "skirt" and not tri_edges.is_empty():
+			var ratios := PackedFloat32Array()
+			for e in tri_edges:
+				var r: float = shown[e[0]][e[1]].distance_to(shown[e[2]][e[3]]) / maxf(e[4], 1e-5)
+				ratios.append(r)
+				tri = maxf(tri, r)
+			ratios.sort()
+			tri99 = ratios[int(floor(0.99 * (ratios.size() - 1)))]
+		rec["groups"][g] = {"tri": tri, "tri99": tri99, "pen": pen, "pen_n": pen_n, "pen_at": pen_at, "edge": maxf(edge, 0.0), "edge_at": edge_at, "root_in": root_in, "root_in_at": root_in_at, "corner": corner,
 			"shape": shape_sum / maxf(1.0, shape_n), "fwd": fwd, "jump": jump, "jump_rel": jump_rel}
 	if all_shown.has("cape") and all_shown.has("skirt"):
 		rec["groups"]["cape"]["under"] = under_depth(all_shown["cape"], all_shown["skirt"])
+	var afn = fig.skeleton.get_node_or_null("Afterflow")
+	if afn:
+		rec["pinched"] = int(afn.get_stats().get("pinched", 0))
 	if keep_positions:
 		rec["pos"] = pos
 	frames.append(rec)
@@ -238,6 +270,7 @@ func report() -> Dictionary:
 		var pen: Array = []
 		var edge: Array = []
 		var corner := 0.0
+		var tri: Array = []
 		var root_in := 0.0
 		var under: Array = []
 		var shape_walk: Array = []
@@ -249,6 +282,7 @@ func report() -> Dictionary:
 			pen.append(G["pen"])
 			edge.append(G["edge"])
 			corner = maxf(corner, G["corner"])
+			tri.append(G.get("tri", 0.0))
 			root_in = maxf(root_in, G["root_in"])
 			if G.has("under"):
 				under.append(G["under"])
@@ -265,7 +299,7 @@ func report() -> Dictionary:
 			"pen_max": percentile(pen, 1.0), "pen_p95": percentile(pen, 0.95),
 			"pen_frames": pen.filter(func(x): return x > 0.0).size(), "frames": pen.size(),
 			"root_in_max": root_in, "under_p95": percentile(under, 0.95), "under_frames": share_over(under, 0.01), "edge_max": percentile(edge, 1.0), "edge_p99": percentile(edge, 0.99), "edge_p95": percentile(edge, 0.95),
-			"corner_max": corner,
+			"corner_max": corner, "tri_max": percentile(tri, 1.0), "tri_p99": percentile(tri, 0.99),
 			"shape_walk_deg": sw / maxf(1.0, shape_walk.size()),
 			"teleport_jump": tele,
 			"teleport_from_anim": tele_dev,

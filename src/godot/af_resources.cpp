@@ -1,5 +1,7 @@
 #include "af_resources.h"
 
+#include <algorithm>
+
 #include <godot_cpp/core/class_db.hpp>
 
 namespace godot {
@@ -54,6 +56,13 @@ void AFProfile::_bind_methods() {
 	AF_BIND_FLOAT(AFProfile, link_max_stretch, "0,1,0.001")
 	AF_BIND_FLOAT(AFProfile, link_max_compress, "0,1,0.001")
 	AF_BIND_FLOAT(AFProfile, diagonal_compliance, "0,0.01,0.000001,or_greater")
+	AF_BIND_FLOAT(AFProfile, bend_compliance, "-1,1,0.0001,or_greater")
+	AF_BIND_FLOAT(AFProfile, compress_compliance, "0,0.01,0.000001,or_greater")
+	AF_BIND_FLOAT(AFProfile, tether_slack, "-1,1,0.01")
+	AF_BIND_FLOAT(AFProfile, hoop_stretch, "0,2,0.01")
+	AF_BIND_FLOAT(AFProfile, shear_range, "0,1,0.01")
+	AF_BIND_FLOAT(AFProfile, top_length, "0,1,0.001,or_greater,suffix:m")
+	AF_BIND_FLOAT(AFProfile, top_max_stretch, "0,1,0.01")
 	AF_BIND_FLOAT(AFProfile, twist_to_surface, "0,1,0.01")
 	AF_BIND_FLOAT(AFProfile, gravity_falloff, "0,1,0.01")
 	ADD_GROUP("Inertia", "");
@@ -69,7 +78,7 @@ void AFProfile::_bind_methods() {
 static const char *kProfileFloats[] = {
 	"stiffness", "drag", "gravity_scale", "radius", "angle_limit_degrees", "tether", "backstop", "wind_scale",
 	"weight", "mass", "friction", "stretch_compliance", "max_stretch", "link_compliance", "link_max_stretch",
-	"link_max_compress", "diagonal_compliance", "gravity_falloff", "follow_move", "follow_rotate", "max_move_speed",
+	"link_max_compress", "diagonal_compliance", "bend_compliance", "compress_compliance", "tether_slack", "hoop_stretch", "shear_range", "top_length", "top_max_stretch", "gravity_falloff", "follow_move", "follow_rotate", "max_move_speed",
 	"max_rotate_speed_degrees", "max_particle_speed", "twist_to_surface"
 };
 static const char *kProfileCurves[] = {
@@ -176,6 +185,12 @@ void AFGroup::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_self_collision"), &AFGroup::get_self_collision);
 	ClassDB::bind_method(D_METHOD("set_collision_mask", "value"), &AFGroup::set_collision_mask);
 	ClassDB::bind_method(D_METHOD("get_collision_mask"), &AFGroup::get_collision_mask);
+	ClassDB::bind_method(D_METHOD("set_cloth_mesh", "value"), &AFGroup::set_cloth_mesh);
+	ClassDB::bind_method(D_METHOD("get_cloth_mesh"), &AFGroup::get_cloth_mesh);
+	ClassDB::bind_method(D_METHOD("set_cloth_passes", "value"), &AFGroup::set_cloth_passes);
+	ClassDB::bind_method(D_METHOD("get_cloth_passes"), &AFGroup::get_cloth_passes);
+	ClassDB::bind_method(D_METHOD("set_collision_subdivisions", "value"), &AFGroup::set_collision_subdivisions);
+	ClassDB::bind_method(D_METHOD("get_collision_subdivisions"), &AFGroup::get_collision_subdivisions);
 	ClassDB::bind_method(D_METHOD("set_outside_of", "value"), &AFGroup::set_outside_of);
 	ClassDB::bind_method(D_METHOD("get_outside_of"), &AFGroup::get_outside_of);
 	ClassDB::bind_method(D_METHOD("set_mutual_layer", "value"), &AFGroup::set_mutual_layer);
@@ -204,6 +219,9 @@ void AFGroup::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sync_strength", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_sync_strength", "get_sync_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sync_spread_degrees", PROPERTY_HINT_RANGE, "10,180,1,suffix:deg"), "set_sync_spread_degrees", "get_sync_spread_degrees");
 	ADD_GROUP("Constraints", "");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "collision_subdivisions", PROPERTY_HINT_RANGE, "1,4,1"), "set_collision_subdivisions", "get_collision_subdivisions");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "cloth_mesh"), "set_cloth_mesh", "get_cloth_mesh");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "cloth_passes", PROPERTY_HINT_RANGE, "1,16,1"), "set_cloth_passes", "get_cloth_passes");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "link_diagonal"), "set_link_diagonal", "get_link_diagonal");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "edge_collision"), "set_edge_collision", "get_edge_collision");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "self_collision"), "set_self_collision", "get_self_collision");
@@ -239,6 +257,13 @@ Dictionary AFGroup::to_dict() const {
 		d["sync_bones"] = sync_bones;
 		d["sync_strength"] = sync_strength;
 		d["sync_spread_degrees"] = sync_spread_degrees;
+	}
+	if (collision_subdivisions > 1) {
+		d["collision_subdivisions"] = collision_subdivisions;
+	}
+	if (cloth_mesh) {
+		d["cloth_mesh"] = true;
+		d["cloth_passes"] = cloth_passes;
 	}
 	d["link_diagonal"] = link_diagonal;
 	d["edge_collision"] = edge_collision;
@@ -279,6 +304,9 @@ void AFGroup::from_dict(const Dictionary &p_dict) {
 	}
 	sync_strength = p_dict.get("sync_strength", sync_strength);
 	sync_spread_degrees = p_dict.get("sync_spread_degrees", sync_spread_degrees);
+	collision_subdivisions = std::max(1, int(int64_t(p_dict.get("collision_subdivisions", int64_t(collision_subdivisions)))));
+	cloth_mesh = p_dict.get("cloth_mesh", cloth_mesh);
+	cloth_passes = std::max(1, int(int64_t(p_dict.get("cloth_passes", int64_t(cloth_passes)))));
 	link_diagonal = p_dict.get("link_diagonal", link_diagonal);
 	edge_collision = p_dict.get("edge_collision", edge_collision);
 	self_collision = p_dict.get("self_collision", self_collision);
@@ -318,6 +346,8 @@ void AFCollider::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_size"), &AFCollider::get_size);
 	ClassDB::bind_method(D_METHOD("set_offset", "value"), &AFCollider::set_offset);
 	ClassDB::bind_method(D_METHOD("get_offset"), &AFCollider::get_offset);
+	ClassDB::bind_method(D_METHOD("set_cloth_side", "value"), &AFCollider::set_cloth_side);
+	ClassDB::bind_method(D_METHOD("get_cloth_side"), &AFCollider::get_cloth_side);
 	ClassDB::bind_method(D_METHOD("set_layer", "value"), &AFCollider::set_layer);
 	ClassDB::bind_method(D_METHOD("get_layer"), &AFCollider::get_layer);
 	ClassDB::bind_method(D_METHOD("set_enabled", "value"), &AFCollider::set_enabled);
@@ -335,7 +365,11 @@ void AFCollider::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "size", PROPERTY_HINT_NONE, "suffix:m"), "set_size", "get_size");
 	ADD_PROPERTY(PropertyInfo(Variant::TRANSFORM3D, "offset"), "set_offset", "get_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "layer", PROPERTY_HINT_LAYERS_3D_PHYSICS), "set_layer", "get_layer");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "cloth_side", PROPERTY_HINT_ENUM, "Root,Radial,Nearest"), "set_cloth_side", "get_cloth_side");
 
+	BIND_ENUM_CONSTANT(CLOTH_SIDE_ROOT);
+	BIND_ENUM_CONSTANT(CLOTH_SIDE_RADIAL);
+	BIND_ENUM_CONSTANT(CLOTH_SIDE_NEAREST);
 	BIND_ENUM_CONSTANT(SHAPE_SPHERE);
 	BIND_ENUM_CONSTANT(SHAPE_CAPSULE);
 	BIND_ENUM_CONSTANT(SHAPE_BOX);
@@ -377,6 +411,7 @@ Dictionary AFCollider::to_dict() const {
 	d["offset"] = vec_to_array(offset.origin);
 	d["rotation_degrees"] = vec_to_array(offset.basis.get_euler() * (180.0 / Math::PI));
 	d["layer"] = int64_t(layer);
+	d["cloth_side"] = int64_t(cloth_side);
 	d["enabled"] = enabled;
 	return d;
 }
@@ -404,6 +439,7 @@ void AFCollider::from_dict(const Dictionary &p_dict) {
 	}
 	offset = Transform3D(Basis::from_euler(euler), p_dict.has("offset") ? array_to_vec(p_dict["offset"], Vector3()) : Vector3());
 	layer = uint32_t(int64_t(p_dict.get("layer", int64_t(layer))));
+	cloth_side = ClothSide(int(int64_t(p_dict.get("cloth_side", int64_t(cloth_side)))));
 	enabled = p_dict.get("enabled", enabled);
 	emit_changed();
 }

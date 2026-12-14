@@ -54,6 +54,13 @@ void lerp_dynamics(af::GroupSettings &r, const af::GroupSettings &a, const af::G
 	r.link_max_stretch = lerpf(a.link_max_stretch, b.link_max_stretch, t);
 	r.link_max_compress = lerpf(a.link_max_compress, b.link_max_compress, t);
 	r.diagonal_compliance = lerpf(a.diagonal_compliance, b.diagonal_compliance, t);
+	r.bend_compliance = lerpf(a.bend_compliance, b.bend_compliance, t);
+	r.compress_compliance = lerpf(a.compress_compliance, b.compress_compliance, t);
+	r.tether_slack = lerpf(a.tether_slack, b.tether_slack, t);
+	r.hoop_stretch = lerpf(a.hoop_stretch, b.hoop_stretch, t);
+	r.shear_range = lerpf(a.shear_range, b.shear_range, t);
+	r.top_length = lerpf(a.top_length, b.top_length, t);
+	r.top_max_stretch = lerpf(a.top_max_stretch, b.top_max_stretch, t);
 	r.gravity_falloff = lerpf(a.gravity_falloff, b.gravity_falloff, t);
 	r.follow_move = lerpf(a.follow_move, b.follow_move, t);
 	r.follow_rotate = lerpf(a.follow_rotate, b.follow_rotate, t);
@@ -393,8 +400,12 @@ void Afterflow::_sample_profile(const GroupMap &p_map, const Ref<AFProfile> &p_p
 	for (int ci : p_map.chains) {
 		const ChainMap &cm = chains_[ci];
 		const int nb = int(cm.bones.size());
-		for (int j = 0; j <= nb; j++) {
-			const float t = nb > 1 ? float(std::max(0, j - 1)) / float(nb - 1) : 1.0f;
+		const int sub = std::max(1, sys_.chain_subdivisions(cm.core_chain));
+		const int np = sys_.chain_particle_count(cm.core_chain);
+		const bool mesh = np == nb; // cloth mesh: the bone heads only, the last one is the hem
+		for (int jj = 0; jj < np; jj++) {
+			const float jf = float(jj) / float(sub); // position along the chain in joints
+			const float t = mesh ? (np > 1 ? float(jj) / float(np - 1) : 1.0f) : (nb > 1 ? std::max(0.0f, jf - 1.0f) / float(nb - 1) : 1.0f);
 			af::ParticleParams pp;
 			const float mass = AFProfile::sample(pr->mass_curve, pr->mass, t);
 			pp.inv_mass = mass > 1e-6f ? 1.0f / mass : 1.0f;
@@ -417,6 +428,13 @@ void Afterflow::_sample_profile(const GroupMap &p_map, const Ref<AFProfile> &p_p
 	r_settings.link_max_stretch = pr->link_max_stretch;
 	r_settings.link_max_compress = pr->link_max_compress;
 	r_settings.diagonal_compliance = pr->diagonal_compliance;
+	r_settings.bend_compliance = pr->bend_compliance;
+	r_settings.compress_compliance = pr->compress_compliance;
+	r_settings.tether_slack = pr->tether_slack;
+	r_settings.hoop_stretch = pr->hoop_stretch;
+	r_settings.shear_range = pr->shear_range;
+	r_settings.top_length = pr->top_length;
+	r_settings.top_max_stretch = pr->top_max_stretch;
 	r_settings.gravity_falloff = pr->gravity_falloff;
 	r_settings.follow_move = pr->follow_move;
 	r_settings.follow_rotate = pr->follow_rotate;
@@ -524,6 +542,8 @@ void Afterflow::_ensure_built() {
 		gs.collision_mask = g->collision_mask;
 		gs.mutual_layer = g->mutual_layer;
 		gs.influence = g->influence;
+		gs.cloth_mesh = g->cloth_mesh && gs.kind != af::GroupKind::Chains;
+		gs.cloth_passes = g->cloth_passes;
 		m.core_group = sys_.add_group(gs);
 		m.backstop_bone = g->backstop_bone.is_empty() ? sk->get_bone_parent(found[0][0]) : sk->find_bone(g->backstop_bone);
 		gs.backstop_enabled = m.backstop_bone >= 0;
@@ -540,7 +560,7 @@ void Afterflow::_ensure_built() {
 			} else {
 				cm.end_length = 0.1f;
 			}
-			cm.core_chain = sys_.add_chain(m.core_group, int(bones.size()));
+			cm.core_chain = sys_.add_chain(m.core_group, int(bones.size()), kind == AFGroup::KIND_CHAINS ? 1 : std::max(1, g->collision_subdivisions));
 			m.chains.push_back(int(chains_.size()));
 			chains_.push_back(cm);
 		}
@@ -578,6 +598,21 @@ void Afterflow::_ensure_built() {
 		sys_.group(m.core_group).outside_groups = mask;
 	}
 	sys_.finalize();
+	// the chain lattice at rest, for the links' rest distances
+	{
+		const Transform3D G = sk->get_global_transform();
+		for (const ChainMap &cm : chains_) {
+			Transform3D T;
+			for (size_t k = 0; k < cm.bones.size(); k++) {
+				T = sk->get_bone_global_rest(cm.bones[k]);
+				sys_.bind_position(sys_.chain_joint(cm.core_chain, int(k))) = to_sm(G.xform(T.origin));
+			}
+			if (sys_.chain_particle_count(cm.core_chain) > int(cm.bones.size())) {
+				sys_.bind_position(sys_.chain_joint(cm.core_chain, int(cm.bones.size()))) = to_sm(G.xform(T.xform(Vector3(0, cm.end_length, 0))));
+			}
+		}
+		sys_.set_bind_valid(true);
+	}
 	for (GroupMap &m : maps_) {
 		if (m.core_group >= 0) {
 			_apply_profile(m);
@@ -660,15 +695,18 @@ void Afterflow::_read_inputs(Skeleton3D *p_sk) {
 	const Transform3D G = p_sk->get_global_transform();
 	const Quaternion gq = G.basis.orthonormalized().get_quaternion();
 	for (const ChainMap &cm : chains_) {
-		const int fp = sys_.chain_first_particle(cm.core_chain);
-		const int fb = sys_.chain_first_bone(cm.core_chain);
+		const int cc = cm.core_chain;
+		const int fb = sys_.chain_first_bone(cc);
 		Transform3D T;
 		for (size_t k = 0; k < cm.bones.size(); k++) {
 			T = p_sk->get_bone_global_pose(cm.bones[k]);
-			sys_.anim_position(fp + int(k)) = to_sm(G.xform(T.origin));
+			sys_.anim_position(sys_.chain_joint(cc, int(k))) = to_sm(G.xform(T.origin));
 			sys_.anim_rotation(fb + int(k)) = to_sm(gq * T.basis.orthonormalized().get_quaternion());
 		}
-		sys_.anim_position(fp + int(cm.bones.size())) = to_sm(G.xform(T.xform(Vector3(0, cm.end_length, 0))));
+		const bool mesh = sys_.chain_particle_count(cc) == int(cm.bones.size());
+		if (!mesh) {
+			sys_.anim_position(sys_.chain_joint(cc, int(cm.bones.size()))) = to_sm(G.xform(T.xform(Vector3(0, cm.end_length, 0))));
+		}
 		const GroupMap &m = maps_[cm.map];
 		const int ns = int(m.sync_bones.size());
 		const float strength = m.group.is_valid() ? m.group->sync_strength : 0.0f;
@@ -681,10 +719,13 @@ void Afterflow::_read_inputs(Skeleton3D *p_sk) {
 				D[k] = G * Tk * (A * m.sync_rest_rel[k]).affine_inverse() * G.affine_inverse();
 			}
 			Vector3 before[64];
-			const int nj = std::min(int(cm.bones.size()) + 1, 64);
+			const int nj = std::min(int(cm.bones.size()) + (mesh ? 0 : 1), 64);
 			for (int j = 0; j < nj; j++) {
-				before[j] = to_gd(sys_.anim_position(fp + j));
+				before[j] = to_gd(sys_.anim_position(sys_.chain_joint(cc, j)));
 			}
+			// the joints move with the legs; each segment keeps its length (a chain that the sync
+			// stretched would carry the stretch into the bones and pull neighbouring chains apart)
+			Vector3 prev = before[0];
 			for (int j = 1; j < nj; j++) {
 				const Vector3 x = before[j];
 				Vector3 moved = x;
@@ -694,12 +735,18 @@ void Afterflow::_read_inputs(Skeleton3D *p_sk) {
 						moved += (D[k].xform(x) - x) * w;
 					}
 				}
-				sys_.anim_position(fp + j) = to_sm(moved);
+				const float len = (x - before[j - 1]).length();
+				const Vector3 dir = moved - prev;
+				if (dir.length_squared() > 1e-12f) {
+					moved = prev + dir.normalized() * len;
+				}
+				sys_.anim_position(sys_.chain_joint(cc, j)) = to_sm(moved);
+				prev = moved;
 			}
 			// each bone turned the least to point at its moved child, so bones and joints agree
 			for (int j = 0; j + 1 < nj; j++) {
 				const Vector3 a = before[j + 1] - before[j];
-				const Vector3 b = to_gd(sys_.anim_position(fp + j + 1)) - to_gd(sys_.anim_position(fp + j));
+				const Vector3 b = to_gd(sys_.anim_position(sys_.chain_joint(cc, j + 1))) - to_gd(sys_.anim_position(sys_.chain_joint(cc, j)));
 				if (a.length_squared() < 1e-12f || b.length_squared() < 1e-12f) {
 					continue;
 				}
@@ -721,6 +768,7 @@ void Afterflow::_read_inputs(Skeleton3D *p_sk) {
 		d.half_height = std::max(0.0f, c->height * 0.5f - std::max(c->radius, c->radius_end)) * scale_;
 		d.half_extents = to_sm(c->size * 0.5f * scale_);
 		d.layer = c->layer;
+		d.cloth_side = af::ClothSide(int(c->cloth_side));
 		const Transform3D T = b >= 0 ? p_sk->get_bone_global_pose(b) : Transform3D();
 		sys_.collider_transform(int(i)) = to_sm(G * T * c->offset);
 	}
@@ -775,8 +823,23 @@ void Afterflow::_read_inputs(Skeleton3D *p_sk) {
 void Afterflow::_write_outputs(Skeleton3D *p_sk) {
 	const Transform3D G = p_sk->get_global_transform();
 	const Quaternion ginv = G.basis.orthonormalized().get_quaternion().inverse();
+	const Transform3D Ginv = G.affine_inverse();
 	for (const ChainMap &cm : chains_) {
 		const int fb = sys_.chain_first_bone(cm.core_chain);
+		if (sys_.chain_particle_count(cm.core_chain) == int(cm.bones.size())) {
+			// cloth mesh: every bone on its particle, turned with the surface
+			const int fp = sys_.chain_first_particle(cm.core_chain);
+			Transform3D parent = cm.parent >= 0 ? p_sk->get_bone_global_pose(cm.parent) : Transform3D();
+			for (size_t k = 0; k < cm.bones.size(); k++) {
+				const Quaternion q = (ginv * to_gd(sys_.output_rotation(fb + int(k)))).normalized();
+				const Transform3D T(Basis(q), Ginv.xform(to_gd(sys_.output_position(fp + int(k)))));
+				const Transform3D local = parent.affine_inverse() * T;
+				p_sk->set_bone_pose_position(cm.bones[k], local.origin);
+				p_sk->set_bone_pose_rotation(cm.bones[k], local.basis.get_rotation_quaternion());
+				parent = T;
+			}
+			continue;
+		}
 		Quaternion prev = cm.parent >= 0 ? p_sk->get_bone_global_pose(cm.parent).basis.orthonormalized().get_quaternion() : Quaternion();
 		for (size_t k = 0; k < cm.bones.size(); k++) {
 			const Quaternion q = (ginv * to_gd(sys_.output_rotation(fb + int(k)))).normalized();
@@ -1083,6 +1146,7 @@ Dictionary Afterflow::get_stats() const {
 	d["edge_tests"] = sys_.stats().edge_tests;
 	d["teleported"] = sys_.stats().teleported;
 	d["reset"] = sys_.stats().reset;
+	d["pinched"] = sys_.stats().pinched;
 	d["read_usec"] = last_read_usec_;
 	d["solve_usec"] = last_solve_usec_;
 	d["write_usec"] = last_write_usec_;

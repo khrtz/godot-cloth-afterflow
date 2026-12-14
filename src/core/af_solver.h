@@ -13,6 +13,7 @@
 // Constrained Dynamics", MIG 2016. M. Macklin et al., "Small Steps in Physics Simulation", SCA 2019.
 #pragma once
 
+#include "af_cloth.h"
 #include "af_math.h"
 
 #include <cstdint>
@@ -59,12 +60,30 @@ struct GroupSettings {
 	// stretch of the chain segments
 	float stretch_compliance = 0.0f; // m/N with unit mass; 0 = rigid
 	float max_stretch = 0.05f; // hard upper limit, fraction of the rest length
+	// the first top_length (m) of each chain below its root may stretch up to top_max_stretch freely
+	// (the band under a waistband that a lifted thigh pulls on); 0 = off
+	float top_length = 0.0f;
+	float top_max_stretch = 0.10f;
 	// links between neighbouring chains (Ring / Sheet)
 	float link_compliance = 1e-5f;
 	float link_max_stretch = 0.10f; // allowed stretch before the link pulls (fraction)
 	float link_max_compress = 0.6f; // allowed shrinking before the link pushes (fraction): cloth folds
 	bool link_diagonal = true; // shear links (row j to row j+1 of the neighbour)
-	float diagonal_compliance = 1e-4f;
+	float diagonal_compliance = 1e-4f; // the shrinking side; stretching is a hard limit (link_max_stretch)
+	// bending of the cloth surface (Ring / Sheet): the angle between the two triangles on each inner edge
+	// of the chain lattice returns to its animated angle; compliance in rad / unit force, < 0 = off
+	float bend_compliance = 0.1f;
+	// cloth mesh (Ring / Sheet): the lattice is solved as a cloth (af_cloth.h) instead of chains: every
+	// bone is a particle (no tip beyond the last bone), triangle edges stiff on stretching and soft on
+	// shrinking (stretch_compliance / compress_compliance), dihedral bending (bend_compliance), a
+	// geodesic tether from the fixed row (tether_slack, < 0 = off); the output places every bone on its
+	// particle and turns it with the surface, so a stretch shows in the mesh skinned to the bones
+	bool cloth_mesh = false;
+	float compress_compliance = 1e-4f;
+	float tether_slack = 0.1f;
+	int cloth_passes = 2;
+	float hoop_stretch = 0.25f; // cloth mesh: across the rows, free up to this fraction (pleats opening)
+	float shear_range = 0.15f; // cloth mesh: diagonals free within this fraction, soft beyond
 	// inertia (fraction of the root motion that the particles simply follow)
 	// trust in the animated drape where it hangs: a segment the animation draws hanging (pointing
 	// down) loses this share of the gravity across it, as the drawing already hangs; a segment the
@@ -92,8 +111,17 @@ struct GroupSettings {
 	bool backstop_enabled = false; // uses the group's backstop frame input (axis along its +Y)
 };
 
+// Where the cloth of a Ring / Sheet group belongs relative to a round shape; a particle inside is
+// pushed out on that side however deep it is (one-sided), never through the shape the shortest way.
+enum class ClothSide : uint8_t {
+	Root = 0, // the side of the chain's root, which the cloth hangs from (limbs: a thigh in a skirt)
+	Radial = 1, // away from the group's axis (the body under the cloth: hips, waist, torso)
+	Nearest = 2, // the nearest way out (two-sided)
+};
+
 struct ColliderDesc {
 	ColliderShape shape = ColliderShape::Sphere;
+	ClothSide cloth_side = ClothSide::Root;
 	float radius_a = 0.05f;
 	float radius_b = 0.05f;
 	float half_height = 0.1f;
@@ -126,6 +154,7 @@ struct Stats {
 	int contacts = 0;
 	int point_tests = 0; // point / shape pairs past the bounds test (this frame)
 	int edge_tests = 0; // edge / shape pairs past the bounds test
+	int pinched = 0; // cloth particles pinched between two shapes (last step)
 };
 
 class System {
@@ -135,9 +164,10 @@ public:
 	// ----- building (call clear(), add groups, chains and colliders, then finalize()) -----
 	void clear();
 	int add_group(const GroupSettings &settings);
-	// A chain of bone_count bones: bone_count + 1 particles (the head of every bone plus the tip).
-	// The first particle (head of the first bone) follows the animation. Returns the chain index.
-	int add_chain(int group, int bone_count);
+	// A chain of bone_count bones: bone_count + 1 particles (the head of every bone plus the tip); in a
+	// cloth_mesh group bone_count particles (the heads only). The first particle (head of the first
+	// bone) follows the animation. Returns the chain index.
+	int add_chain(int group, int bone_count, int subdivisions = 1);
 	int add_collider(const ColliderDesc &desc);
 	void finalize();
 
@@ -146,6 +176,8 @@ public:
 	GroupSettings &group(int g) { return groups_[g].settings; }
 	const GroupSettings &group(int g) const { return groups_[g].settings; }
 	ColliderDesc &collider(int c) { return colliders_[c].desc; }
+	// the cloth of a cloth_mesh group (nullptr otherwise); valid after finalize()
+	const Cloth *cloth(int g) const { return groups_[g].cloth >= 0 ? &cloths_[size_t(groups_[g].cloth)] : nullptr; }
 	int group_count() const { return int(groups_.size()); }
 	int chain_count() const { return int(chains_.size()); }
 	int collider_count() const { return int(colliders_.size()); }
@@ -154,6 +186,10 @@ public:
 
 	// Particle p of chain c (0 = head of the first bone, bone_count = tip).
 	int chain_first_particle(int c) const { return chains_[c].first_particle; }
+	// particle of joint k of a chain (k = 0 root .. bones = tip); with subdivisions the particles in
+	// between are collision particles of their own, placed on the segment in the animated pose
+	int chain_joint(int c, int k) const { return chains_[c].first_particle + k * chains_[c].sub; }
+	int chain_subdivisions(int c) const { return chains_[c].sub; }
 	int chain_particle_count(int c) const { return chains_[c].count; }
 	int chain_first_bone(int c) const { return chains_[c].first_bone; }
 	int chain_group(int c) const { return chains_[c].group; }
@@ -167,6 +203,10 @@ public:
 
 	// ----- per-frame input (current frame; the previous frame is kept internally) -----
 	Vec3 &anim_position(int particle) { return anim_cur_[particle]; } // world space
+	// the lattice at rest (world scale, any frame): with it the links keep the rest distances between
+	// neighbouring chains, not the animated ones (which leg sync stretches); set after finalize()
+	Vec3 &bind_position(int particle) { return bind_[particle]; }
+	void set_bind_valid(bool p_valid);
 	Quat &anim_rotation(int bone) { return anim_rot_cur_[bone]; } // world space, bone basis
 	Xform &collider_transform(int c) { return colliders_[c].cur; }
 	Xform &root_transform() { return root_cur_; }
@@ -206,6 +246,7 @@ private:
 		// axis the cloth hangs around, this step: for a ring the centre of its roots and the mean
 		// direction of the first segments; otherwise the backstop bone's origin and +Y
 		Vec3 axis_o, axis_u;
+		int cloth = -1; // index into cloths_ (cloth_mesh groups)
 	};
 	struct Chain {
 		int group = 0;
@@ -213,6 +254,7 @@ private:
 		int count = 0; // particles (bones + 1)
 		int first_bone = 0;
 		int index_in_group = 0;
+		int sub = 1; // particles per bone (1 = the joints only)
 	};
 	struct Collider {
 		ColliderDesc desc;
@@ -232,12 +274,25 @@ private:
 		int group = 0;
 		bool diagonal = false;
 	};
+	// two triangles of the chain lattice on a shared edge e0 -> e1, wings w1 and w2
+	struct Hinge {
+		int w1 = 0, w2 = 0, e0 = 0, e1 = 0;
+		int group = 0;
+	};
 
 	void snap_to_animation();
+	void fill_between(std::vector<Vec3> &pos) const; // particles between joints: on the segment
 	void substep(float s0, float s1, float h);
 	void apply_inertia(const Xform &c0, const Xform &c1, float h);
 	void predict(float h);
-	void solve_constraints(float h);
+	void solve_soft(float h); // shape spring, angle limit, bending, tether, backstop
+	void solve_stretch();     // chain segments: hard upper limit and the (near) rigid length
+	void solve_links(float h); // neighbouring chains: hard on stretching, soft on shrinking
+	void solve_bending(float h);
+	void solve_tether_backstop();
+	Vec3 cloth_side(int group, const Vec3 &root, const Vec3 &anim, const Vec3 &cur, const Collider &col, bool roots_only = false) const;
+	void collide_point_sided(int p, const Collider &col, const Vec3 &side, bool record);
+	void collide_cloth_points(const Chain &c, const Collider &col);
 	void solve_collisions(bool record_contacts);
 	void update_velocities(float h);
 	void solve_self_collisions();
@@ -247,10 +302,6 @@ private:
 	bool edge_may_touch(int a, int b, const Collider &col) const;
 	void collide_edge(int a, int b, const Collider &col, const Vec3 *outward = nullptr); // after edge_may_touch()
 	float collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &col, float r, Vec3 &out_push) const;
-	float max_overlap(const Vec3 &p, float r, uint32_t mask) const;
-	bool sphere_exit(const Vec3 &head, float len, const Vec3 &p, const Collider &col, float r, Vec3 &out) const;
-	bool keep_out_on_sphere(const Vec3 &head, float len, Vec3 &p, float r, uint32_t mask) const;
-	void finish_chains();
 	void prepare_collider(Collider &col) const;
 	float margin_ = 0.0f; // largest particle radius (collider bounds are grown by it)
 
@@ -259,6 +310,12 @@ private:
 	std::vector<Chain> chains_;
 	std::vector<Collider> colliders_;
 	std::vector<Link> links_;
+	std::vector<Hinge> hinges_;
+	std::vector<Cloth> cloths_;
+	void solve_cloths(float h);
+	void cloth_output();
+	std::vector<Vec3> bind_;
+	bool bind_valid_ = false;
 
 	// particles (SoA)
 	std::vector<Vec3> x_, v_, x_prev_, out_x_;
@@ -297,6 +354,20 @@ private:
 	Stats stats_;
 	double accumulator_ = 0.0;
 	double sim_time_ = 0.0;
+	int step_count_ = 0;
+	// cloth meshes: the side of each round collider a particle was last seen outside on (per particle and
+	// collider) and the step it was seen; a particle found inside leaves on that side
+	std::vector<Vec3> side_mem_;
+	std::vector<int> side_step_;
+	bool remembered_side(int p, int ci, Vec3 &side) const;
+	// cloth meshes: particles pinched between two shapes (opposing normals: a skirt between thigh and
+	// belly) are carried with one of them (a limb rather than the body) and not solved while pinched
+	// (D. Baraff, A. Witkin, M. Kass, "Untangling Cloth", SIGGRAPH 2003, 4.2-4.4: flypapering)
+	std::vector<int> pinch_col_;
+	std::vector<Vec3> pinch_local_;
+	void carry_pinched();
+	void update_pinched();
+	bool cloth_edge_side(int a, int b, const Collider &col, Vec3 &side) const;
 	bool initialized_ = false;
 	bool reset_pending_ = true;
 	bool finalized_ = false;

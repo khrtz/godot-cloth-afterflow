@@ -557,3 +557,100 @@ TEST_CASE("shape: a slanted chain kicked off its pose settles back (no flutter)"
 	}
 	CHECK(late < 0.01f);
 }
+
+TEST_CASE("math: dihedral angle gradient matches finite differences") {
+	const Vec3 x[4] = { Vec3(0.3f, 0.9f, 0.2f), Vec3(0.6f, -0.8f, 0.35f), Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.1f, -0.05f) };
+	float th;
+	Vec3 g[4];
+	REQUIRE(dihedral_angle(x[0], x[1], x[2], x[3], th, g[0], g[1], g[2], g[3]));
+	const float eps = 1e-3f;
+	for (int i = 0; i < 4; i++) {
+		for (int k = 0; k < 3; k++) {
+			Vec3 xp[4] = { x[0], x[1], x[2], x[3] };
+			Vec3 xm[4] = { x[0], x[1], x[2], x[3] };
+			float *cp = &xp[i].x;
+			float *cm = &xm[i].x;
+			cp[k] += eps;
+			cm[k] -= eps;
+			float tp, tm;
+			Vec3 d0, d1, d2, d3;
+			dihedral_angle(xp[0], xp[1], xp[2], xp[3], tp, d0, d1, d2, d3);
+			dihedral_angle(xm[0], xm[1], xm[2], xm[3], tm, d0, d1, d2, d3);
+			const float fd = (tp - tm) / (2.0f * eps);
+			const float an = (&g[i].x)[k];
+			CHECK(std::fabs(fd - an) < 2e-2f * std::max(1.0f, std::fabs(fd)));
+		}
+	}
+	// flat hinge: zero angle
+	REQUIRE(dihedral_angle(Vec3(0.5f, 1, 0), Vec3(0.5f, -1, 0), Vec3(0, 0, 0), Vec3(1, 0, 0), th, g[0], g[1], g[2], g[3]));
+	CHECK(std::fabs(th) < 1e-6f);
+}
+
+TEST_CASE("math: quaternion from an orthonormal basis") {
+	for (int i = 0; i < 50; i++) {
+		const Vec3 axis = normalized(Vec3(std::sin(i * 1.3f), std::cos(i * 0.7f), std::sin(i * 2.1f + 0.3f)));
+		const Quat q = Quat::from_axis_angle(axis, -3.0f + i * 0.12f);
+		const Quat r = quat_from_basis(q.rotate(Vec3(1, 0, 0)), q.rotate(Vec3(0, 1, 0)), q.rotate(Vec3(0, 0, 1)));
+		const Vec3 v(0.3f, -0.8f, 0.5f);
+		CHECK(length(q.rotate(v) - r.rotate(v)) < 1e-4f);
+	}
+}
+
+TEST_CASE("cloth mesh: a swinging ring keeps its triangle edges and sits its bones on the particles") {
+	System sys;
+	GroupSettings gs;
+	gs.kind = GroupKind::Ring;
+	gs.cloth_mesh = true;
+	gs.compress_compliance = 1e-4f;
+	gs.tether_slack = 0.05f;
+	gs.cloth_passes = 2;
+	const int g = sys.add_group(gs);
+	const int cols = 12, rows = 8;
+	std::vector<Vec3> rest;
+	for (int c = 0; c < cols; c++) {
+		sys.add_chain(g, rows);
+		const float th = 2.0f * kPi * c / cols;
+		for (int r = 0; r < rows; r++) {
+			const float rad = 0.15f + 0.02f * r;
+			rest.push_back(Vec3(std::sin(th) * rad, -0.05f * r, std::cos(th) * rad));
+		}
+	}
+	sys.finalize();
+	REQUIRE(sys.particle_count() == cols * rows);
+	REQUIRE(sys.bone_count() == cols * rows);
+	REQUIRE(sys.cloth(g) != nullptr);
+	for (int i = 0; i < sys.particle_count(); i++) {
+		sys.bind_position(i) = rest[size_t(i)];
+	}
+	sys.set_bind_valid(true);
+	const Quat down = Quat::from_axis_angle(Vec3(0, 0, 1), kPi);
+	float worst = 0.0f;
+	for (int f = 0; f < 240; f++) {
+		const float t = f / 60.0f;
+		Xform root;
+		root.pos = Vec3(0.3f * std::sin(t * 6.0f), 1.0f, 0.0f);
+		root.rot = Quat::from_axis_angle(Vec3(0, 1, 0), 0.8f * std::sin(t * 3.0f));
+		sys.root_transform() = root;
+		for (int i = 0; i < sys.particle_count(); i++) {
+			sys.anim_position(i) = root * rest[size_t(i)];
+		}
+		for (int b = 0; b < sys.bone_count(); b++) {
+			sys.anim_rotation(b) = root.rot * down;
+		}
+		sys.advance(1.0f / 60.0f);
+		for (const Cloth::Edge &e : sys.cloth(g)->edges()) {
+			worst = std::max(worst, length(sys.position(e.a) - sys.position(e.b)) / e.rest);
+		}
+		if (f == 0) {
+			// snapped to the animation: every bone keeps its animated rotation
+			for (int b = 0; b < sys.bone_count(); b++) {
+				const Quat d = sys.output_rotation(b) * (root.rot * down).inverse();
+				CHECK(d.angle() < 1e-3f);
+			}
+		}
+		for (int i = 0; i < sys.particle_count(); i++) {
+			CHECK(length(sys.output_position(i) - sys.position(i)) < 0.05f);
+		}
+	}
+	CHECK(worst < 1.05f);
+}

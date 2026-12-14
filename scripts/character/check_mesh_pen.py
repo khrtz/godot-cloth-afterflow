@@ -30,7 +30,7 @@ CLOTH = {"Skirt": ("Heroine.culturalibre_heroine_suit_1", "Heroine.grinsegold_fe
          "Cape": ("Heroine.culturalibre_heroine_suit_1", "Heroine.toigo_bodice-style_top",
                   "Heroine.grinsegold_female_pirate_boots")}
 RAYS = (Vector((0.0, 0.0, 1.0)), Vector((0.577, -0.577, 0.577)))
-REACH = 0.08      # a vertex further than this from a body mesh is not inside it
+REACH = 0.4       # search radius for the nearest face (a whole panel folded through the body is found too)
 LEVELS = (0.005, 0.015)
 
 

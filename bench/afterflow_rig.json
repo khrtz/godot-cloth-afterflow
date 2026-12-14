@@ -1,42 +1,174 @@
 {
-  "_doc": "Afterflow setup of the measuring figure. Profile values: stiffness in Hz, drag in 1/s, lengths in metres, curves as [t, factor] from the root (t = 0) to the tip (t = 1).",
-  "node": { "substep_hz": 240, "max_substeps": 8, "iterations": 1, "teleport_distance": 1.0, "teleport_angle_degrees": 60, "teleport_mode": 1 },
-  "groups": [
-    {
-      "name": "skirt", "root": "^skirt_c\\d+_1$", "member": "^skirt_c\\d+_\\d+$", "kind": "auto",
-      "end_length": 0.0925, "link_diagonal": true, "edge_collision": true, "collision_mask": 1,
-      "sync_bones": ["thigh_l", "thigh_r"], "sync_strength": 0.5, "sync_spread_degrees": 110,
-      "profile": {
-        "stiffness": 6.0, "stiffness_curve": [[0, 1.0], [1, 0.5]],
-        "drag": 3.0, "gravity_scale": 1.0, "radius": 0.02, "angle_limit_degrees": 75,
-        "tether": 0.25, "tether_curve": [[0, 0.3], [1, 1.0]], "backstop": 0.03,
-        "friction": 0.3, "max_stretch": 0.03, "gravity_falloff": 0.9,
-        "link_compliance": 0.00001, "link_max_stretch": 0.12, "link_max_compress": 0.7, "diagonal_compliance": 0.0001,
-        "follow_move": 0.7, "follow_rotate": 0.7, "max_move_speed": 2.5, "max_rotate_speed_degrees": 240, "max_particle_speed": 6.0
-      }
-    },
-    {
-      "name": "hair", "root": "^hair_c\\d+_1$", "member": "^hair_c\\d+_\\d+$", "kind": "chains",
-      "end_length": 0.0821, "edge_collision": true, "collision_mask": 6,
-      "profile": {
-        "stiffness": 5.0, "stiffness_curve": [[0, 1.0], [1, 0.45]],
-        "drag": 2.5, "gravity_scale": 1.0, "radius": 0.022, "angle_limit_degrees": 80,
-        "tether": 0.3, "tether_curve": [[0, 0.2], [1, 1.0]], "backstop": -1,
-        "friction": 0.2, "max_stretch": 0.03, "gravity_falloff": 0.9,
-        "follow_move": 0.6, "follow_rotate": 0.6, "max_move_speed": 2.5, "max_rotate_speed_degrees": 240, "max_particle_speed": 6.0
-      }
-    },
-    {
-      "name": "cape", "root": "^cape_c\\d+_1$", "member": "^cape_c\\d+_\\d+$", "kind": "auto",
-      "end_length": 0.1257, "link_diagonal": true, "edge_collision": true, "collision_mask": 15, "outside_of": ["skirt"],
-      "profile": {
-        "stiffness": 4.0, "stiffness_curve": [[0, 1.0], [1, 0.45]],
-        "drag": 2.0, "gravity_scale": 1.0, "radius": 0.025, "angle_limit_degrees": 80,
-        "tether": 0.35, "tether_curve": [[0, 0.2], [1, 1.0]], "backstop": 0.02,
-        "friction": 0.3, "max_stretch": 0.03, "gravity_falloff": 0.9,
-        "link_compliance": 0.00001, "link_max_stretch": 0.10, "link_max_compress": 0.6, "diagonal_compliance": 0.0001,
-        "follow_move": 0.55, "follow_rotate": 0.6, "max_move_speed": 2.5, "max_rotate_speed_degrees": 240, "max_particle_speed": 6.0
-      }
-    }
-  ]
+ "_doc": "Afterflow setup of the measuring figure. Profile values: stiffness in Hz, drag in 1/s, lengths in metres, curves as [t, factor] from the root (t = 0) to the tip (t = 1).",
+ "node": {
+  "substep_hz": 240,
+  "max_substeps": 8,
+  "iterations": 1,
+  "teleport_distance": 1.0,
+  "teleport_angle_degrees": 60,
+  "teleport_mode": 1
+ },
+ "groups": [
+  {
+   "name": "skirt",
+   "root": "^skirt_c\\d+_1$",
+   "member": "^skirt_c\\d+_\\d+$",
+   "kind": "auto",
+   "end_length": 0.012,
+   "cloth_mesh": true,
+   "cloth_passes": 2,
+   "edge_collision": true,
+   "collision_mask": 1,
+   "sync_bones": [
+    "thigh_l",
+    "thigh_r"
+   ],
+   "sync_strength": 0.0,
+   "sync_spread_degrees": 110,
+   "profile": {
+    "stiffness": 1.5,
+    "stiffness_curve": [
+     [
+      0,
+      1.0
+     ],
+     [
+      1,
+      0.3
+     ]
+    ],
+    "drag": 2.0,
+    "gravity_scale": 1.0,
+    "radius": 0.015,
+    "angle_limit_degrees": 0,
+    "tether": 0.0,
+    "tether_curve": [
+     [
+      0,
+      1.0
+     ],
+     [
+      1,
+      1.0
+     ]
+    ],
+    "backstop": -1,
+    "friction": 0.3,
+    "stretch_compliance": 0.0,
+    "compress_compliance": 0.0001,
+    "tether_slack": 0.05,
+    "bend_compliance": 0.1,
+    "gravity_falloff": 0.5,
+    "follow_move": 0.7,
+    "follow_rotate": 0.7,
+    "max_move_speed": 2.5,
+    "max_rotate_speed_degrees": 240,
+    "max_particle_speed": 6.0,
+    "hoop_stretch": 0.0,
+    "shear_range": 0.0,
+    "top_length": 0.0,
+    "top_max_stretch": 0.1
+   }
+  },
+  {
+   "name": "hair",
+   "root": "^hair_c\\d+_1$",
+   "member": "^hair_c\\d+_\\d+$",
+   "kind": "chains",
+   "end_length": 0.0821,
+   "edge_collision": true,
+   "collision_mask": 6,
+   "profile": {
+    "stiffness": 5.0,
+    "stiffness_curve": [
+     [
+      0,
+      1.0
+     ],
+     [
+      1,
+      0.45
+     ]
+    ],
+    "drag": 2.5,
+    "gravity_scale": 1.0,
+    "radius": 0.022,
+    "angle_limit_degrees": 80,
+    "tether": 0.3,
+    "tether_curve": [
+     [
+      0,
+      0.2
+     ],
+     [
+      1,
+      1.0
+     ]
+    ],
+    "backstop": -1,
+    "friction": 0.2,
+    "max_stretch": 0.03,
+    "gravity_falloff": 0.9,
+    "follow_move": 0.6,
+    "follow_rotate": 0.6,
+    "max_move_speed": 2.5,
+    "max_rotate_speed_degrees": 240,
+    "max_particle_speed": 6.0
+   }
+  },
+  {
+   "name": "cape",
+   "root": "^cape_c\\d+_1$",
+   "member": "^cape_c\\d+_\\d+$",
+   "kind": "auto",
+   "end_length": 0.1261,
+   "link_diagonal": true,
+   "edge_collision": true,
+   "collision_mask": 15,
+   "outside_of": [
+    "skirt"
+   ],
+   "profile": {
+    "stiffness": 4.0,
+    "stiffness_curve": [
+     [
+      0,
+      1.0
+     ],
+     [
+      1,
+      0.45
+     ]
+    ],
+    "drag": 2.0,
+    "gravity_scale": 1.0,
+    "radius": 0.025,
+    "angle_limit_degrees": 80,
+    "tether": 0.35,
+    "tether_curve": [
+     [
+      0,
+      0.2
+     ],
+     [
+      1,
+      1.0
+     ]
+    ],
+    "backstop": 0.02,
+    "friction": 0.3,
+    "max_stretch": 0.03,
+    "gravity_falloff": 0.9,
+    "link_compliance": 1e-05,
+    "link_max_stretch": 0.1,
+    "link_max_compress": 0.6,
+    "diagonal_compliance": 0.0001,
+    "follow_move": 0.55,
+    "follow_rotate": 0.6,
+    "max_move_speed": 2.5,
+    "max_rotate_speed_degrees": 240,
+    "max_particle_speed": 6.0
+   }
+  }
+ ]
 }

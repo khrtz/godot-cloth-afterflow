@@ -97,7 +97,15 @@ RIG = "game_engine"
 ARM_DOWN_DEG = 14.0          # arm angle from vertical, baked into the rest pose
 ARM_FORWARD_DEG = 6.0
 
-SKIRT_COLUMNS, SKIRT_SEGMENTS = 16, 5
+# the skirt is a cloth mesh in the bench rig: a lattice of 24 columns x 14 rows of bones (row 0 on the
+# belt, row 13 on the hem), one bone per cloth particle; 5 to 6 cm between neighbours at the hem
+SKIRT_COLUMNS, SKIRT_SEGMENTS = 24, 13
+SKIRT_LEAF = 0.012           # the hem row's bones point this far on down (Godot needs no tails; Blender does)
+# the waistband above the hip bones: with the roots (fixed to the pelvis) lower, a thigh lifted in a
+# sprint or a jump reaches them (measured over the course: 9 cm higher keeps them out of the thigh
+# volumes in the run and the jump; a deep crouch still presses the thigh against the belly)
+SKIRT_RAISE = 0.09
+THIGH_TOP = 0.45             # the thigh volume starts this far down the bone; above it the hips volume
 HAIR_COLUMNS, HAIR_SEGMENTS = 9, 6
 CAPE_COLUMNS, CAPE_SEGMENTS = 9, 6
 SKIRT_LAYER_GAP = 0.03       # cape over skirt: extra room over the skirt's chain joints
@@ -481,7 +489,7 @@ def measure_volumes(arm, bs):
 
     for side in ("l", "r"):
         P = bs.P[bs.mask({"thigh_" + side})]
-        add("thigh_" + side, "thigh_" + side, capsule_fit(B["thigh_" + side], P, 0.22, 0.92))
+        add("thigh_" + side, "thigh_" + side, capsule_fit(B["thigh_" + side], P, THIGH_TOP, 0.92))
         P = bs.P[bs.mask({"calf_" + side})]
         add("shin_" + side, "calf_" + side, capsule_fit(B["calf_" + side], P, 0.08, 0.88))
         knee = np.array(B["calf_" + side].head_local)
@@ -617,7 +625,7 @@ def vol_dist(p, v):
 
 # the volumes each group collides with in the bench rig (bench/setups.gd GROUP_VOLUMES)
 GROUP_VOLUMES = {
-    "skirt": {"thigh_l", "thigh_r", "shin_l", "shin_r", "knee_l", "knee_r", "hips"},
+    "skirt": {"thigh_l", "thigh_r", "shin_l", "shin_r", "knee_l", "knee_r", "hips", "waist", "torso"},
     "hair": {"torso", "flank_l", "flank_r", "shoulders", "neck", "upperarm_l", "upperarm_r"},
     "cape": {"torso", "flank_l", "flank_r", "shoulders", "waist", "hips", "thigh_l", "thigh_r", "shin_l", "shin_r",
              "upperarm_l", "upperarm_r", "forearm_l", "forearm_r"},
@@ -695,6 +703,26 @@ def chain_weight(anchor, cols, colf, s, n):
         for k in range(n):
             if wk[k] > 0:
                 out[cols[c][k]] = out.get(cols[c][k], 0.0) + wk[k] * cw
+    return out
+
+
+def cloth_weight(cols, c0, u, s, n):
+    """Barycentric weights of a point in the cloth lattice (bones cols[c][r] on the lattice points): cell
+    (c0, floor(s)), cut into the triangles A B C and B D C of the solver (A = (c, r), B = (c + 1, r),
+    C = (c, r + 1), D = (c + 1, r + 1)). Above the first row: the first row."""
+    nc = len(cols)
+    c1 = (c0 + 1) % nc
+    s = min(max(s, 0.0), float(n))
+    r0 = min(int(math.floor(s)), n - 1)
+    v = s - r0
+    if u + v <= 1.0:
+        w = {(c0, r0): 1.0 - u - v, (c1, r0): u, (c0, r0 + 1): v}
+    else:
+        w = {(c1, r0 + 1): u + v - 1.0, (c1, r0): 1.0 - v, (c0, r0 + 1): 1.0 - u}
+    out = {}
+    for (c, r), x in w.items():
+        if x > 1e-5:
+            out[cols[c][r]] = out.get(cols[c][r], 0.0) + x
     return out
 
 
@@ -991,7 +1019,7 @@ def build_skirt(arm, bs, coll, info):
     bodice_bottom = float(np.percentile(bod[:, 2], 3)) if len(bod) else float(pelvis.head_local.z + 0.1)
     # a high-waisted skirt: the belt sits at the natural waist (above the hip joints), so a lifted thigh
     # in a sprint or a crouch meets the skirt below its waistband, not inside it
-    z_top = max(bodice_bottom + 0.012, float(B["spine_01"].head_local.z) + 0.045)
+    z_top = max(bodice_bottom + 0.012, float(B["spine_01"].head_local.z) + 0.045) + SKIRT_RAISE
     belt_h = 0.048
     z0 = z_top - belt_h                      # chains start at the belt bottom
     z_hem = knee_z + 0.035
@@ -1051,9 +1079,12 @@ def build_skirt(arm, bs, coll, info):
             t = j - j0
             r = (1 - t) * sample_circ(R[j0], a) + t * sample_circ(R[j0 + 1], a)
             pts.append((cxy[0] + r * math.cos(a), cxy[1] + r * math.sin(a), z))
+        # one bone per lattice row: the hem row's bone is a short leaf on down the column
+        d = np.array(pts[-1]) - np.array(pts[-2])
+        pts.append(tuple(np.array(pts[-1]) + d / np.linalg.norm(d) * SKIRT_LEAF))
         cols.append(np.array(pts))
         outs.append((math.cos(a), math.sin(a), 0.0))
-    cols = clear_joints(cols, outs, "skirt")
+    cols = clear_joints(cols, outs, "skirt", skip_first=True)
     names = add_chain_bones(arm, "skirt", cols, "pelvis", outs)
     # weights
     W = []
@@ -1062,7 +1093,7 @@ def build_skirt(arm, bs, coll, info):
         f = ((a + math.pi / 2) % (2 * math.pi)) / (2 * math.pi) * SKIRT_COLUMNS
         c0 = int(math.floor(f)) % SKIRT_COLUMNS
         s = (z0 - z) / (z0 - z_hem) * SKIRT_SEGMENTS
-        W.append(chain_weight("pelvis", names, (c0, (c0 + 1) % SKIRT_COLUMNS, f - math.floor(f)), s, SKIRT_SEGMENTS))
+        W.append(cloth_weight(names, c0, f - math.floor(f), s, SKIRT_SEGMENTS))
     assign_weights(skirt, W)
     mat = fabric_material("Skirt_Wool", (0.050, 0.068, 0.095), sheen=0.7, rough=0.85, weave_scale=1400,
                           weave_strength=0.3, twill=True, trim=(0.952, 0.968, (0.16, 0.17, 0.19)))
