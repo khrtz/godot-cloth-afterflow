@@ -667,7 +667,11 @@ def add_chain_bones(arm, prefix, columns, parent, outward):
             b.tail = Vector(pts[k + 1])
             b.align_roll(Vector(outward[c]))
             b.parent = prev
-            b.use_connect = k > 0
+            # not connected: the engine puts a cloth mesh's bones on their particles (a pose moves each
+            # head), and a connected bone's head is held at its parent's tail, so Blender redrew a posed
+            # skirt whose column edges had shortened at their rest lengths (the hem 14 cm off on the
+            # course, drawn 18.6 mm into the boots where the engine's lattice was outside them)
+            b.use_connect = False
             b.use_deform = True
             prev = b
             col.append(b.name)
