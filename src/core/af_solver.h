@@ -370,6 +370,7 @@ private:
 	std::vector<uint8_t> group_on_;
 	bool particle_on(size_t i) const { return group_on_[size_t(chains_[size_t(particle_chain_[i])].group)] != 0; }
 	void save_track(Track &t) const;
+	float reference_clearance(const Group &g, const Vec3 &x) const;
 	void load_track(const Track &t);
 	// cloth meshes: the side of each round collider a particle was last seen outside on (per particle and
 	// collider) and the step it was seen; a particle found inside leaves on that side

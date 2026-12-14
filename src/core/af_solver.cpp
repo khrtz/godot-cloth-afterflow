@@ -958,6 +958,23 @@ void System::solve_links(float h) {
 	}
 }
 
+// Distance from x to the nearest round shape the group collides with (< 0: inside one).
+float System::reference_clearance(const Group &g, const Vec3 &x) const {
+	float best = 1e9f;
+	for (const Collider &col : colliders_) {
+		if (!col.desc.enabled || (g.settings.collision_mask & col.desc.layer) == 0) {
+			continue;
+		}
+		if (col.desc.shape != ColliderShape::Capsule && col.desc.shape != ColliderShape::Sphere) {
+			continue;
+		}
+		const float t = closest_t_on_segment(col.a1, col.b1, x);
+		const float R = col.desc.radius_a + (col.rb - col.desc.radius_a) * t;
+		best = std::min(best, length(x - lerp(col.a1, col.b1, t)) - R);
+	}
+	return best;
+}
+
 void System::solve_tether_backstop() {
 	for (const Chain &c : chains_) {
 		if (!group_on_[size_t(c.group)]) {
@@ -976,11 +993,17 @@ void System::solve_tether_backstop() {
 			// and onto the body (the colliders keep it out) without the backstop
 			const float scale = shape_scale_[p];
 			if (pp.tether > 0.0f) {
-				const float tether = pp.tether / std::max(scale, 0.25f);
-				const Vec3 d = x_[p] - anim_step_[p];
-				const float len = length(d);
-				if (len > tether) {
-					x_[p] = anim_step_[p] + d * (tether / len);
+				// a cloth's animated place inside a limb (a lattice that follows the thighs only in part,
+				// a raised thigh through it) is no place to hold the cloth to: the limit eases off from
+				// 2 cm outside the shape to none at its surface
+				const float fade = g.cloth >= 0 ? clampf(reference_clearance(g, anim_step_[p]) / 0.02f, 0.0f, 1.0f) : 1.0f;
+				if (fade > 0.0f) {
+					const float tether = pp.tether / (std::max(scale, 0.25f) * fade * fade * (3.0f - 2.0f * fade));
+					const Vec3 d = x_[p] - anim_step_[p];
+					const float len = length(d);
+					if (len > tether) {
+						x_[p] = anim_step_[p] + d * (tether / len);
+					}
 				}
 			}
 			// fades out between scale 0.8 and 0.5: a switch here made a slanted cape buzz as the
