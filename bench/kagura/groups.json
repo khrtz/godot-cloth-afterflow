@@ -1,0 +1,1377 @@
+{
+ "figure": "UnityChanKAGURA 1.0.4 (Unity-Chan License 3.0); (c) Unity Technologies Japan/UCL",
+ "status": "draft (M0): bone lists and collider roles for M2/M3; nothing loads this file yet",
+ "design": "docs/DESIGN.md chapter 3, 'author's bones'; roles from chapter 2",
+ "kinds": {
+  "surface": "lattice of columns x rows (ring closed or open), particles at the author's bone heads",
+  "band": "one column solved as a line with a width (radius = half the width)",
+  "lines": "independent chains (hair, ornaments), with optional links"
+ },
+ "springs_in_author_set": 125,
+ "springs_not_in_a_group": [],
+ "colliders": [
+  {
+   "name": "COL_Chest",
+   "kind": "capsule",
+   "bone": "CH_Chest",
+   "radius": 0.11,
+   "height": 0.18,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_ForeArmL",
+   "kind": "capsule",
+   "bone": "CH_For_L",
+   "radius": 0.06,
+   "height": 0.25,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_ForeArmR",
+   "kind": "capsule",
+   "bone": "CH_For_R",
+   "radius": 0.06,
+   "height": 0.25,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Head",
+   "kind": "sphere",
+   "bone": "CH_Head",
+   "radius": 0.09,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Hip",
+   "kind": "capsule",
+   "bone": "CH_Hips",
+   "radius": 0.1,
+   "height": 0.03,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Hip_L",
+   "kind": "capsule",
+   "bone": "CH_Thigh_L",
+   "radius": 0.08,
+   "height": 0.05,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Hip_R",
+   "kind": "capsule",
+   "bone": "CH_Thigh_R",
+   "radius": 0.08,
+   "height": 0.05,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_OverHead",
+   "kind": "sphere",
+   "bone": "CH_Head",
+   "radius": 0.14,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Shin_L",
+   "kind": "capsule",
+   "bone": "CH_Shin_L",
+   "radius": 0.055,
+   "height": 0.4,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Shin_Plane_L",
+   "kind": "panel",
+   "bone": "CH_Shin_L",
+   "height": 0.3,
+   "width": 0.33,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Shin_Plane_R",
+   "kind": "panel",
+   "bone": "CH_Shin_R",
+   "height": 0.3,
+   "width": 0.33,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Shin_R",
+   "kind": "capsule",
+   "bone": "CH_Shin_R",
+   "radius": 0.055,
+   "height": 0.4,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Spine",
+   "kind": "capsule",
+   "bone": "CH_Spine",
+   "radius": 0.11,
+   "height": 0.15,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Thigh_Cap_L",
+   "kind": "capsule",
+   "bone": "CH_Thigh_L",
+   "radius": 0.065,
+   "height": 0.3,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Thigh_Cap_R",
+   "kind": "capsule",
+   "bone": "CH_Thigh_R",
+   "radius": 0.065,
+   "height": 0.3,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Thigh_Plane_L",
+   "kind": "panel",
+   "bone": "CH_Thigh_L",
+   "height": 0.23,
+   "width": 0.3,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_Thigh_Plane_R",
+   "kind": "panel",
+   "bone": "CH_Thigh_R",
+   "height": 0.23,
+   "width": 0.3,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_UpperArmL",
+   "kind": "capsule",
+   "bone": "CH_Uppe_L",
+   "radius": 0.06,
+   "height": 0.2,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "COL_UpperArmR",
+   "kind": "capsule",
+   "bone": "CH_Uppe_R",
+   "radius": 0.06,
+   "height": 0.2,
+   "source": "author (prefab)"
+  },
+  {
+   "name": "hand_L",
+   "kind": "sphere",
+   "bone": "CH_Hand_L",
+   "radius": null,
+   "source": "proposed (no author collider)"
+  },
+  {
+   "name": "hand_R",
+   "kind": "sphere",
+   "bone": "CH_Hand_R",
+   "radius": null,
+   "source": "proposed (no author collider)"
+  },
+  {
+   "name": "floor",
+   "kind": "plane",
+   "bone": null,
+   "height": 0.0,
+   "source": "proposed (SpringManager.collideWithGround)"
+  }
+ ],
+ "groups": [
+  {
+   "name": "skirt",
+   "kind": "surface",
+   "ring": "closed",
+   "root": "DB_Skirt_Root",
+   "root_parent": "CH_Spine",
+   "columns": [
+    {
+     "id": "F_C",
+     "bones": [
+      "DB_Skirt_F_01_C",
+      "DB_Skirt_F_02_C",
+      "DB_Skirt_F_03_C",
+      "DB_Skirt_F_04_C"
+     ],
+     "author_springs": [
+      "DB_Skirt_F_02_C",
+      "DB_Skirt_F_03_C"
+     ]
+    },
+    {
+     "id": "A_L",
+     "bones": [
+      "DB_Skirt_A_00_L",
+      "DB_Skirt_A_01_L",
+      "DB_Skirt_A_02_L",
+      "DB_Skirt_A_03_L",
+      "DB_Skirt_A_04_L",
+      "DB_Skirt_A_05_L"
+     ],
+     "author_springs": [
+      "DB_Skirt_A_01_L",
+      "DB_Skirt_A_02_L",
+      "DB_Skirt_A_03_L",
+      "DB_Skirt_A_04_L"
+     ]
+    },
+    {
+     "id": "B_L",
+     "bones": [
+      "DB_Skirt_B_01_L",
+      "DB_Skirt_B_02_L",
+      "DB_Skirt_B_03_L",
+      "DB_Skirt_B_04_L"
+     ],
+     "author_springs": [
+      "DB_Skirt_B_02_L",
+      "DB_Skirt_B_03_L"
+     ]
+    },
+    {
+     "id": "C_L",
+     "bones": [
+      "DB_Skirt_C_01_L",
+      "DB_Skirt_C_02_L",
+      "DB_Skirt_C_03_L",
+      "DB_Skirt_C_04_L"
+     ],
+     "author_springs": [
+      "DB_Skirt_C_02_L",
+      "DB_Skirt_C_03_L"
+     ]
+    },
+    {
+     "id": "D_L",
+     "bones": [
+      "DB_Skirt_D_01_L",
+      "DB_Skirt_D_02_L",
+      "DB_Skirt_D_03_L",
+      "DB_Skirt_D_04_L"
+     ],
+     "author_springs": [
+      "DB_Skirt_D_02_L",
+      "DB_Skirt_D_03_L"
+     ]
+    },
+    {
+     "id": "E_L",
+     "bones": [
+      "DB_Skirt_E_01_L",
+      "DB_Skirt_E_02_L",
+      "DB_Skirt_E_03_L",
+      "DB_Skirt_E_04_L"
+     ],
+     "author_springs": [
+      "DB_Skirt_E_02_L",
+      "DB_Skirt_E_03_L"
+     ]
+    },
+    {
+     "id": "E_R",
+     "bones": [
+      "DB_Skirt_E_01_R",
+      "DB_Skirt_E_02_R",
+      "DB_Skirt_E_03_R",
+      "DB_Skirt_E_04_R"
+     ],
+     "author_springs": [
+      "DB_Skirt_E_02_R",
+      "DB_Skirt_E_03_R"
+     ]
+    },
+    {
+     "id": "D_R",
+     "bones": [
+      "DB_Skirt_D_01_R",
+      "DB_Skirt_D_02_R",
+      "DB_Skirt_D_03_R",
+      "DB_Skirt_D_04_R"
+     ],
+     "author_springs": [
+      "DB_Skirt_D_02_R",
+      "DB_Skirt_D_03_R"
+     ]
+    },
+    {
+     "id": "C_R",
+     "bones": [
+      "DB_Skirt_C_01_R",
+      "DB_Skirt_C_02_R",
+      "DB_Skirt_C_03_R",
+      "DB_Skirt_C_04_R"
+     ],
+     "author_springs": [
+      "DB_Skirt_C_02_R",
+      "DB_Skirt_C_03_R"
+     ]
+    },
+    {
+     "id": "B_R",
+     "bones": [
+      "DB_Skirt_B_01_R",
+      "DB_Skirt_B_02_R",
+      "DB_Skirt_B_03_R",
+      "DB_Skirt_B_04_R"
+     ],
+     "author_springs": [
+      "DB_Skirt_B_02_R",
+      "DB_Skirt_B_03_R"
+     ]
+    },
+    {
+     "id": "A_R",
+     "bones": [
+      "DB_Skirt_A_00_R",
+      "DB_Skirt_A_01_R",
+      "DB_Skirt_A_02_R",
+      "DB_Skirt_A_03_R",
+      "DB_Skirt_A_04_R",
+      "DB_Skirt_A_05_R"
+     ],
+     "author_springs": [
+      "DB_Skirt_A_01_R",
+      "DB_Skirt_A_02_R",
+      "DB_Skirt_A_03_R",
+      "DB_Skirt_A_04_R"
+     ]
+    }
+   ],
+   "pinned": "the head of each column's first bone (waistband)",
+   "hem_last_bone_head": [
+    {
+     "between": "F_C-A_L",
+     "spacing_m": 0.1431,
+     "margin_m": 0.0394
+    },
+    {
+     "between": "A_L-B_L",
+     "spacing_m": 0.1184,
+     "margin_m": 0.027
+    },
+    {
+     "between": "B_L-C_L",
+     "spacing_m": 0.0867,
+     "margin_m": 0.0145
+    },
+    {
+     "between": "C_L-D_L",
+     "spacing_m": 0.1302,
+     "margin_m": 0.0326
+    },
+    {
+     "between": "D_L-E_L",
+     "spacing_m": 0.1005,
+     "margin_m": 0.0194
+    },
+    {
+     "between": "E_L-E_R",
+     "spacing_m": 0.0936,
+     "margin_m": 0.0169
+    },
+    {
+     "between": "E_R-D_R",
+     "spacing_m": 0.1005,
+     "margin_m": 0.0194
+    },
+    {
+     "between": "D_R-C_R",
+     "spacing_m": 0.1302,
+     "margin_m": 0.0326
+    },
+    {
+     "between": "C_R-B_R",
+     "spacing_m": 0.0867,
+     "margin_m": 0.0145
+    },
+    {
+     "between": "B_R-A_R",
+     "spacing_m": 0.1184,
+     "margin_m": 0.027
+    },
+    {
+     "between": "A_R-F_C",
+     "spacing_m": 0.1431,
+     "margin_m": 0.0394
+    }
+   ],
+   "thigh_radius_m": 0.065,
+   "colliders": {
+    "driver": [
+     "COL_Hip",
+     "COL_Hip_L",
+     "COL_Hip_R",
+     "COL_Thigh_Cap_L",
+     "COL_Thigh_Cap_R",
+     "COL_Thigh_Plane_L",
+     "COL_Thigh_Plane_R",
+     "COL_Shin_L",
+     "COL_Shin_R",
+     "COL_Shin_Plane_L",
+     "COL_Shin_Plane_R"
+    ],
+    "contact": [
+     "COL_UpperArmL",
+     "COL_UpperArmR",
+     "COL_ForeArmL",
+     "COL_ForeArmR",
+     "hand_L",
+     "hand_R",
+     "floor"
+    ]
+   },
+   "author_colliders": [
+    "COL_Hip",
+    "COL_Hip_L",
+    "COL_Hip_R",
+    "COL_Shin_L",
+    "COL_Shin_R",
+    "COL_Thigh_Cap_L",
+    "COL_Thigh_Cap_R"
+   ],
+   "milestone": "M2"
+  },
+  {
+   "name": "sleeve_L",
+   "kind": "surface",
+   "ring": "open",
+   "root": "DB_Sode_Twist_L",
+   "root_parent": "CH_For_L",
+   "columns": [
+    {
+     "id": "B",
+     "bones": [
+      "DB_Sode_B_01_L",
+      "DB_Sode_B_02_L",
+      "DB_Sode_B_03_L",
+      "DB_Sode_B_04_L",
+      "DB_Sode_B_05_L",
+      "DB_Sode_B_06_L"
+     ],
+     "author_springs": [
+      "DB_Sode_B_01_L",
+      "DB_Sode_B_02_L",
+      "DB_Sode_B_03_L",
+      "DB_Sode_B_04_L",
+      "DB_Sode_B_05_L"
+     ]
+    },
+    {
+     "id": "A",
+     "bones": [
+      "DB_Sode_A_01_L",
+      "DB_Sode_A_02_L",
+      "DB_Sode_A_03_L",
+      "DB_Sode_A_04_L",
+      "DB_Sode_A_05_L",
+      "DB_Sode_A_06_L"
+     ],
+     "author_springs": [
+      "DB_Sode_A_01_L",
+      "DB_Sode_A_02_L",
+      "DB_Sode_A_03_L",
+      "DB_Sode_A_04_L",
+      "DB_Sode_A_05_L"
+     ]
+    }
+   ],
+   "lines": [
+    {
+     "id": "C",
+     "bones": [
+      "DB_Sode_C_01_L",
+      "DB_Sode_C_02_L"
+     ],
+     "root_parent": "CH_Uppe_L",
+     "author_springs": [
+      "DB_Sode_C_01_L"
+     ],
+     "link_to": "A"
+    }
+   ],
+   "static": [
+    "DB_Sode_Twist_L"
+   ],
+   "colliders": {
+    "driver": [
+     "COL_UpperArmL",
+     "COL_ForeArmL"
+    ],
+    "contact": [
+     "COL_Chest",
+     "COL_Hip",
+     "COL_OverHead",
+     "COL_Shin_L",
+     "COL_Shin_Plane_L",
+     "COL_Shin_Plane_R",
+     "COL_Shin_R",
+     "COL_Spine",
+     "COL_Thigh_Cap_L",
+     "COL_Thigh_Cap_R",
+     "COL_UpperArmR",
+     "hand_L",
+     "floor"
+    ]
+   },
+   "author_colliders": [
+    "COL_Chest",
+    "COL_Hip",
+    "COL_OverHead",
+    "COL_Shin_L",
+    "COL_Shin_Plane_L",
+    "COL_Shin_Plane_R",
+    "COL_Shin_R",
+    "COL_Spine",
+    "COL_Thigh_Cap_L",
+    "COL_Thigh_Cap_R",
+    "COL_UpperArmL",
+    "COL_UpperArmR"
+   ],
+   "milestone": "M3"
+  },
+  {
+   "name": "sleeve_R",
+   "kind": "surface",
+   "ring": "open",
+   "root": "DB_Sode_Twist_R",
+   "root_parent": "CH_For_R",
+   "columns": [
+    {
+     "id": "B",
+     "bones": [
+      "DB_Sode_B_01_R",
+      "DB_Sode_B_02_R",
+      "DB_Sode_B_03_R",
+      "DB_Sode_B_04_R",
+      "DB_Sode_B_05_R",
+      "DB_Sode_B_06_R"
+     ],
+     "author_springs": [
+      "DB_Sode_B_01_R",
+      "DB_Sode_B_02_R",
+      "DB_Sode_B_03_R",
+      "DB_Sode_B_04_R",
+      "DB_Sode_B_05_R"
+     ]
+    },
+    {
+     "id": "A",
+     "bones": [
+      "DB_Sode_A_01_R",
+      "DB_Sode_A_02_R",
+      "DB_Sode_A_03_R",
+      "DB_Sode_A_04_R",
+      "DB_Sode_A_05_R",
+      "DB_Sode_A_06_R"
+     ],
+     "author_springs": [
+      "DB_Sode_A_01_R",
+      "DB_Sode_A_02_R",
+      "DB_Sode_A_03_R",
+      "DB_Sode_A_04_R",
+      "DB_Sode_A_05_R"
+     ]
+    }
+   ],
+   "lines": [
+    {
+     "id": "C",
+     "bones": [
+      "DB_Sode_C_01_R",
+      "DB_Sode_C_02_R"
+     ],
+     "root_parent": "CH_Uppe_R",
+     "author_springs": [
+      "DB_Sode_C_01_R"
+     ],
+     "link_to": "A"
+    }
+   ],
+   "static": [
+    "DB_Sode_Twist_R"
+   ],
+   "colliders": {
+    "driver": [
+     "COL_UpperArmR",
+     "COL_ForeArmR"
+    ],
+    "contact": [
+     "COL_Chest",
+     "COL_Hip",
+     "COL_OverHead",
+     "COL_Shin_L",
+     "COL_Shin_Plane_L",
+     "COL_Shin_Plane_R",
+     "COL_Shin_R",
+     "COL_Spine",
+     "COL_Thigh_Cap_L",
+     "COL_Thigh_Cap_R",
+     "COL_UpperArmL",
+     "hand_R",
+     "floor"
+    ]
+   },
+   "author_colliders": [
+    "COL_Chest",
+    "COL_Hip",
+    "COL_OverHead",
+    "COL_Shin_L",
+    "COL_Shin_Plane_L",
+    "COL_Shin_Plane_R",
+    "COL_Shin_R",
+    "COL_Spine",
+    "COL_Thigh_Cap_L",
+    "COL_Thigh_Cap_R",
+    "COL_UpperArmL",
+    "COL_UpperArmR"
+   ],
+   "milestone": "M3"
+  },
+  {
+   "name": "wing_L",
+   "kind": "band",
+   "bones": [
+    "DB_Wing_01_L",
+    "DB_Wing_02_L",
+    "DB_Wing_03_L",
+    "DB_Wing_04_L",
+    "DB_Wing_05_L"
+   ],
+   "root_parent": "CH_Chest",
+   "author_springs": [
+    "DB_Wing_01_L",
+    "DB_Wing_02_L",
+    "DB_Wing_03_L",
+    "DB_Wing_04_L"
+   ],
+   "width_m": null,
+   "width_note": "half the width of the band's mesh (Back) at rest: to measure in M3",
+   "twist": "from the root's orientation (single band)",
+   "colliders": {
+    "driver": [
+     "skirt reference surface",
+     "COL_Hip",
+     "COL_Hip_L",
+     "COL_Hip_R",
+     "COL_Thigh_Cap_L",
+     "COL_Thigh_Cap_R"
+    ],
+    "contact": [
+     "COL_UpperArmL",
+     "COL_UpperArmR",
+     "COL_ForeArmL",
+     "COL_ForeArmR",
+     "hand_L",
+     "hand_R",
+     "floor"
+    ]
+   },
+   "author_colliders": [],
+   "milestone": "M3"
+  },
+  {
+   "name": "wing_R",
+   "kind": "band",
+   "bones": [
+    "DB_Wing_01_R",
+    "DB_Wing_02_R",
+    "DB_Wing_03_R",
+    "DB_Wing_04_R",
+    "DB_Wing_05_R"
+   ],
+   "root_parent": "CH_Chest",
+   "author_springs": [
+    "DB_Wing_01_R",
+    "DB_Wing_02_R",
+    "DB_Wing_03_R",
+    "DB_Wing_04_R"
+   ],
+   "width_m": null,
+   "width_note": "half the width of the band's mesh (Back) at rest: to measure in M3",
+   "twist": "from the root's orientation (single band)",
+   "colliders": {
+    "driver": [
+     "skirt reference surface",
+     "COL_Hip",
+     "COL_Hip_L",
+     "COL_Hip_R",
+     "COL_Thigh_Cap_L",
+     "COL_Thigh_Cap_R"
+    ],
+    "contact": [
+     "COL_UpperArmL",
+     "COL_UpperArmR",
+     "COL_ForeArmL",
+     "COL_ForeArmR",
+     "hand_L",
+     "hand_R",
+     "floor"
+    ]
+   },
+   "author_colliders": [],
+   "milestone": "M3"
+  },
+  {
+   "name": "back_ribbon_L",
+   "kind": "band",
+   "bones": [
+    "DB_Ribbon_01_L",
+    "DB_Ribbon_02_L"
+   ],
+   "root_parent": "CH_Chest",
+   "author_springs": [
+    "DB_Ribbon_01_L"
+   ],
+   "width_m": null,
+   "width_note": "half the width of the band's mesh (Back) at rest: to measure in M3",
+   "twist": "from the root's orientation (single band)",
+   "colliders": {
+    "driver": [
+     "COL_Chest",
+     "COL_Spine"
+    ],
+    "contact": [
+     "COL_UpperArmL",
+     "COL_UpperArmR",
+     "hand_L",
+     "hand_R"
+    ]
+   },
+   "author_colliders": [],
+   "milestone": "M3"
+  },
+  {
+   "name": "back_ribbon_R",
+   "kind": "band",
+   "bones": [
+    "DB_Ribbon_01_R",
+    "DB_Ribbon_02_R"
+   ],
+   "root_parent": "CH_Chest",
+   "author_springs": [
+    "DB_Ribbon_01_R"
+   ],
+   "width_m": null,
+   "width_note": "half the width of the band's mesh (Back) at rest: to measure in M3",
+   "twist": "from the root's orientation (single band)",
+   "colliders": {
+    "driver": [
+     "COL_Chest",
+     "COL_Spine"
+    ],
+    "contact": [
+     "COL_UpperArmL",
+     "COL_UpperArmR",
+     "hand_L",
+     "hand_R"
+    ]
+   },
+   "author_colliders": [],
+   "milestone": "M3"
+  },
+  {
+   "name": "collar_tail_L",
+   "kind": "band",
+   "bones": [
+    "DB_Se_A_01_L",
+    "DB_Se_A_02_L"
+   ],
+   "root_parent": "CH_Chest",
+   "author_springs": [
+    "DB_Se_A_01_L"
+   ],
+   "width_m": null,
+   "width_note": "half the width of the band's mesh (Back) at rest: to measure in M3",
+   "twist": "from the root's orientation (single band)",
+   "colliders": {
+    "driver": [
+     "COL_Chest",
+     "COL_Spine"
+    ],
+    "contact": [
+     "COL_UpperArmL",
+     "COL_UpperArmR",
+     "hand_L",
+     "hand_R"
+    ]
+   },
+   "author_colliders": [],
+   "milestone": "M3"
+  },
+  {
+   "name": "collar_tail_R",
+   "kind": "band",
+   "bones": [
+    "DB_Se_A_01_R",
+    "DB_Se_A_02_R"
+   ],
+   "root_parent": "CH_Chest",
+   "author_springs": [
+    "DB_Se_A_01_R"
+   ],
+   "width_m": null,
+   "width_note": "half the width of the band's mesh (Back) at rest: to measure in M3",
+   "twist": "from the root's orientation (single band)",
+   "colliders": {
+    "driver": [
+     "COL_Chest",
+     "COL_Spine"
+    ],
+    "contact": [
+     "COL_UpperArmL",
+     "COL_UpperArmR",
+     "hand_L",
+     "hand_R"
+    ]
+   },
+   "author_colliders": [],
+   "milestone": "M3"
+  },
+  {
+   "name": "ponytail",
+   "kind": "lines",
+   "stem": [
+    "DB_HairPonny_E_01",
+    "DB_HairPonny_E_02"
+   ],
+   "stem_parent": "CH_HairRoot",
+   "author_springs_stem": [
+    "DB_HairPonny_E_01",
+    "DB_HairPonny_E_02"
+   ],
+   "strands": [
+    {
+     "id": "A",
+     "bones": [
+      "DB_HairPonny_A_01",
+      "DB_HairPonny_A_02",
+      "DB_HairPonny_A_03",
+      "DB_HairPonny_A_04",
+      "DB_HairPonny_A_05",
+      "DB_HairPonny_A_06"
+     ],
+     "author_springs": [
+      "DB_HairPonny_A_01",
+      "DB_HairPonny_A_02",
+      "DB_HairPonny_A_03",
+      "DB_HairPonny_A_04",
+      "DB_HairPonny_A_05"
+     ],
+     "angle_deg": 39.3
+    },
+    {
+     "id": "L",
+     "bones": [
+      "DB_HairPonny_L_01",
+      "DB_HairPonny_L_02",
+      "DB_HairPonny_L_03",
+      "DB_HairPonny_L_04",
+      "DB_HairPonny_L_05",
+      "DB_HairPonny_L_06"
+     ],
+     "author_springs": [
+      "DB_HairPonny_L_01",
+      "DB_HairPonny_L_02",
+      "DB_HairPonny_L_03",
+      "DB_HairPonny_L_04",
+      "DB_HairPonny_L_05"
+     ],
+     "angle_deg": 63.1
+    },
+    {
+     "id": "D",
+     "bones": [
+      "DB_HairPonny_D_01",
+      "DB_HairPonny_D_02",
+      "DB_HairPonny_D_03",
+      "DB_HairPonny_D_04",
+      "DB_HairPonny_D_05",
+      "DB_HairPonny_D_06"
+     ],
+     "author_springs": [
+      "DB_HairPonny_D_01",
+      "DB_HairPonny_D_02",
+      "DB_HairPonny_D_03",
+      "DB_HairPonny_D_04",
+      "DB_HairPonny_D_05"
+     ],
+     "angle_deg": 83.8
+    },
+    {
+     "id": "E",
+     "bones": [
+      "DB_HairPonny_E_03",
+      "DB_HairPonny_E_04",
+      "DB_HairPonny_E_05",
+      "DB_HairPonny_E_06",
+      "DB_HairPonny_E_07",
+      "DB_HairPonny_E_08"
+     ],
+     "author_springs": [
+      "DB_HairPonny_E_03",
+      "DB_HairPonny_E_04",
+      "DB_HairPonny_E_05",
+      "DB_HairPonny_E_06",
+      "DB_HairPonny_E_07"
+     ],
+     "angle_deg": 90.0
+    },
+    {
+     "id": "R",
+     "bones": [
+      "DB_HairPonny_R_01",
+      "DB_HairPonny_R_02",
+      "DB_HairPonny_R_03",
+      "DB_HairPonny_R_04",
+      "DB_HairPonny_R_05",
+      "DB_HairPonny_R_06"
+     ],
+     "author_springs": [
+      "DB_HairPonny_R_01",
+      "DB_HairPonny_R_02",
+      "DB_HairPonny_R_03",
+      "DB_HairPonny_R_04",
+      "DB_HairPonny_R_05"
+     ],
+     "angle_deg": 110.1
+    },
+    {
+     "id": "C",
+     "bones": [
+      "DB_HairPonny_C_01",
+      "DB_HairPonny_C_02",
+      "DB_HairPonny_C_03",
+      "DB_HairPonny_C_04",
+      "DB_HairPonny_C_05"
+     ],
+     "author_springs": [
+      "DB_HairPonny_C_01",
+      "DB_HairPonny_C_02",
+      "DB_HairPonny_C_03",
+      "DB_HairPonny_C_04"
+     ],
+     "angle_deg": 124.7
+    },
+    {
+     "id": "B",
+     "bones": [
+      "DB_HairPonny_B_01",
+      "DB_HairPonny_B_02",
+      "DB_HairPonny_B_03",
+      "DB_HairPonny_B_04",
+      "DB_HairPonny_B_05",
+      "DB_HairPonny_B_06"
+     ],
+     "author_springs": [
+      "DB_HairPonny_B_01",
+      "DB_HairPonny_B_02",
+      "DB_HairPonny_B_03",
+      "DB_HairPonny_B_04",
+      "DB_HairPonny_B_05"
+     ],
+     "angle_deg": 146.6
+    }
+   ],
+   "links": {
+    "pairs": [
+     [
+      "A",
+      "L"
+     ],
+     [
+      "L",
+      "D"
+     ],
+     [
+      "D",
+      "E"
+     ],
+     [
+      "E",
+      "R"
+     ],
+     [
+      "R",
+      "C"
+     ],
+     [
+      "C",
+      "B"
+     ]
+    ],
+    "kind": "range (weak), between neighbouring strands by their angle around the stem at rest"
+   },
+   "colliders": {
+    "driver": [],
+    "contact": [
+     "COL_Chest",
+     "COL_ForeArmL",
+     "COL_ForeArmR",
+     "COL_Head",
+     "COL_Hip",
+     "COL_Spine",
+     "COL_UpperArmL",
+     "COL_UpperArmR",
+     "hand_L",
+     "hand_R",
+     "floor"
+    ]
+   },
+   "author_colliders": [
+    "COL_Chest",
+    "COL_ForeArmL",
+    "COL_ForeArmR",
+    "COL_Head",
+    "COL_Hip",
+    "COL_Spine",
+    "COL_UpperArmL",
+    "COL_UpperArmR"
+   ],
+   "milestone": "M3"
+  },
+  {
+   "name": "hair_front_side",
+   "kind": "lines",
+   "root_parent": "CH_HairRoot",
+   "lines": [
+    {
+     "id": "F1_L",
+     "bones": [
+      "DB_Hair_F1_01_L",
+      "DB_Hair_F1_02_L"
+     ],
+     "author_springs": [
+      "DB_Hair_F1_01_L"
+     ]
+    },
+    {
+     "id": "F3_L",
+     "bones": [
+      "DB_Hair_F3_01_L",
+      "DB_Hair_F3_02_L"
+     ],
+     "author_springs": [
+      "DB_Hair_F3_01_L"
+     ]
+    },
+    {
+     "id": "F3_R",
+     "bones": [
+      "DB_Hair_F3_01_R",
+      "DB_Hair_F3_02_R"
+     ],
+     "author_springs": [
+      "DB_Hair_F3_01_R"
+     ]
+    },
+    {
+     "id": "S1_L",
+     "bones": [
+      "DB_Hair_S1_01_L",
+      "DB_Hair_S1_02_L",
+      "DB_Hair_S1_03_L"
+     ],
+     "author_springs": [
+      "DB_Hair_S1_01_L",
+      "DB_Hair_S1_02_L"
+     ]
+    },
+    {
+     "id": "S1_R",
+     "bones": [
+      "DB_Hair_S1_01_R",
+      "DB_Hair_S1_02_R",
+      "DB_Hair_S1_03_R"
+     ],
+     "author_springs": [
+      "DB_Hair_S1_01_R",
+      "DB_Hair_S1_02_R"
+     ]
+    },
+    {
+     "id": "S2_L",
+     "bones": [
+      "DB_Hair_S2_01_L"
+     ],
+     "author_springs": [
+      "DB_Hair_S2_01_L"
+     ],
+     "branches": [
+      {
+       "bones": [
+        "DB_Hair_S2_02_L",
+        "DB_Hair_S2_03_L"
+       ],
+       "author_springs": [
+        "DB_Hair_S2_02_L"
+       ]
+      },
+      {
+       "bones": [
+        "DB_Hair_S3_02_L",
+        "DB_Hair_S3_03_L"
+       ],
+       "author_springs": [
+        "DB_Hair_S3_02_L"
+       ]
+      },
+      {
+       "bones": [
+        "DB_Hair_S4_01_L",
+        "DB_Hair_S4_02_L"
+       ],
+       "author_springs": [
+        "DB_Hair_S4_01_L"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "S2_R",
+     "bones": [
+      "DB_Hair_S2_01_R"
+     ],
+     "author_springs": [
+      "DB_Hair_S2_01_R"
+     ],
+     "branches": [
+      {
+       "bones": [
+        "DB_Hair_S2_02_R",
+        "DB_Hair_S2_03_R"
+       ],
+       "author_springs": [
+        "DB_Hair_S2_02_R"
+       ]
+      },
+      {
+       "bones": [
+        "DB_Hair_S4_01_R",
+        "DB_Hair_S4_02_R"
+       ],
+       "author_springs": [
+        "DB_Hair_S4_01_R"
+       ]
+      },
+      {
+       "bones": [
+        "DB_Hair_S3_02_R",
+        "DB_Hair_S3_03_R"
+       ],
+       "author_springs": [
+        "DB_Hair_S3_02_R"
+       ]
+      }
+     ]
+    }
+   ],
+   "static": [
+    "DB_Hair_F1_01_R",
+    "DB_Hair_F2_01_L",
+    "DB_Hair_F2_01_R"
+   ],
+   "colliders": {
+    "driver": [],
+    "contact": [
+     "COL_Head",
+     "COL_Chest",
+     "hand_L",
+     "hand_R"
+    ]
+   },
+   "author_colliders": [
+    "COL_Head"
+   ],
+   "milestone": "M3"
+  },
+  {
+   "name": "headgear_tail",
+   "kind": "lines",
+   "lines": [
+    {
+     "id": "L",
+     "bones": [
+      "DB_Hontai_01_L",
+      "DB_Hontai_02_L",
+      "DB_Hontai_03_L"
+     ],
+     "root_parent": "CH_HairRoot",
+     "author_springs": [
+      "DB_Hontai_01_L",
+      "DB_Hontai_02_L"
+     ]
+    },
+    {
+     "id": "R",
+     "bones": [
+      "DB_Hontai_01_R",
+      "DB_Hontai_02_R",
+      "DB_Hontai_03_R"
+     ],
+     "root_parent": "CH_HairRoot",
+     "author_springs": [
+      "DB_Hontai_01_R",
+      "DB_Hontai_02_R"
+     ]
+    }
+   ],
+   "colliders": {
+    "driver": [],
+    "contact": [
+     "COL_Head"
+    ]
+   },
+   "author_colliders": [
+    "COL_Head"
+   ],
+   "milestone": "M3"
+  },
+  {
+   "name": "bust",
+   "kind": "lines",
+   "lines": [
+    {
+     "id": "L",
+     "bones": [
+      "DB_Bust_01_L",
+      "DB_Bust_02_L"
+     ],
+     "root_parent": "CH_Chest",
+     "author_springs": [
+      "DB_Bust_01_L"
+     ]
+    },
+    {
+     "id": "R",
+     "bones": [
+      "DB_Bust_01_R",
+      "DB_Bust_02_R"
+     ],
+     "root_parent": "CH_Chest",
+     "author_springs": [
+      "DB_Bust_01_R"
+     ]
+    }
+   ],
+   "colliders": {
+    "driver": [],
+    "contact": [
+     "COL_UpperArmL",
+     "COL_UpperArmR"
+    ]
+   },
+   "author_colliders": [
+    "COL_UpperArmL",
+    "COL_UpperArmR"
+   ],
+   "milestone": "M3"
+  },
+  {
+   "name": "shin_ornaments",
+   "kind": "lines",
+   "lines": [
+    {
+     "id": "A_L",
+     "bones": [
+      "DB_Leg_A_01_L",
+      "DB_Leg_A_02_L"
+     ],
+     "root_parent": "CH_Shin_L",
+     "author_springs": [
+      "DB_Leg_A_01_L"
+     ]
+    },
+    {
+     "id": "B_L",
+     "bones": [
+      "DB_Leg_B_01_L",
+      "DB_Leg_B_02_L"
+     ],
+     "root_parent": "CH_Shin_L",
+     "author_springs": [
+      "DB_Leg_B_01_L"
+     ]
+    },
+    {
+     "id": "C_L",
+     "bones": [
+      "DB_Leg_C_01_L",
+      "DB_Leg_C_02_L"
+     ],
+     "root_parent": "CH_Shin_L",
+     "author_springs": [
+      "DB_Leg_C_01_L"
+     ]
+    },
+    {
+     "id": "D_L",
+     "bones": [
+      "DB_Leg_D_01_L",
+      "DB_Leg_D_02_L"
+     ],
+     "root_parent": "CH_Shin_L",
+     "author_springs": [
+      "DB_Leg_D_01_L"
+     ]
+    },
+    {
+     "id": "A_R",
+     "bones": [
+      "DB_Leg_A_01_R",
+      "DB_Leg_A_02_R"
+     ],
+     "root_parent": "CH_Shin_R",
+     "author_springs": [
+      "DB_Leg_A_01_R"
+     ]
+    },
+    {
+     "id": "B_R",
+     "bones": [
+      "DB_Leg_B_01_R",
+      "DB_Leg_B_02_R"
+     ],
+     "root_parent": "CH_Shin_R",
+     "author_springs": [
+      "DB_Leg_B_01_R"
+     ]
+    },
+    {
+     "id": "C_R",
+     "bones": [
+      "DB_Leg_C_01_R",
+      "DB_Leg_C_02_R"
+     ],
+     "root_parent": "CH_Shin_R",
+     "author_springs": [
+      "DB_Leg_C_01_R"
+     ]
+    },
+    {
+     "id": "D_R",
+     "bones": [
+      "DB_Leg_D_01_R",
+      "DB_Leg_D_02_R"
+     ],
+     "root_parent": "CH_Shin_R",
+     "author_springs": [
+      "DB_Leg_D_01_R"
+     ]
+    }
+   ],
+   "colliders": {
+    "driver": [],
+    "contact": [
+     "floor"
+    ]
+   },
+   "author_colliders": [],
+   "milestone": "M3"
+  }
+ ]
+}
