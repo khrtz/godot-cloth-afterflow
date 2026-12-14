@@ -23,6 +23,7 @@ modifier after their cloth modifier). Keys of a piece:
     collide_as  thickness when later pieces collide with this one (0 or missing: not a collider)
     solidify    drawn thickness (render_reference.py), outward
     check       closed body meshes under the piece, for the penetration check (check_reference.py)
+    self_margin no self collision within this distance (along the cloth) of the pinned band
 
 Lattices: dict(piece, chain (a ``chains`` key of the rig JSON), rows): rows "heads" = the bone origins,
 "heads+tip" = and the last bone's tail, an int N = N points at equal arc length along the bone origins
@@ -46,28 +47,34 @@ def smoothstep(e0, e1, x):
 # ---- fabrics --------------------------------------------------------------------------------------
 # density: kg/m^2 of the simulated surface. drag: uniform drag from a linearised quadratic drag,
 # 0.5 rho Cd v_typ x 0.5 (a surface at random orientation). wind_cd: the relative wind's drag coefficient.
+# Blender's wind is the same on every face, also on the leeward side that the body shelters; with Cd 0.8
+# the run blew the skirt's back panel up like an umbrella. 0.3 is the suction on a leeward panel (the
+# front panel's push is taken by the legs it lies on).
 # Stiffness values are Blender's, not physical units. With the mass scale of bake_reference.py (0.15 kg a
 # vertex) tension 5000 keeps the stretch under hanging below 0.5 % (80 let the skirt stretch 5 % on
 # average and 175 % at the worst edge). Bending is chosen by hanging the skirt alone: 20 lets the hem
-# radius fall from 23.6 to 20.7 cm, 100 to 21.9, 400 to 23.2 (the built shape).
+# radius fall from 23.6 to 20.7 cm, 100 to 21.9, 400 to 23.2 (the built shape). 150 held the flare but
+# swung as a stiff bell; 60 hung softly but lost the A-line; 100.
 FABRICS = {
     # wool twill with knife pleats: wool 0.3 kg/m^2 (DESIGN.md start value) x 1.5 for the pleat
     # underlays the mesh leaves out -> the skirt weighs ~0.35-0.4 kg, as a real knee-length pleated skirt
-    "wool_pleated": dict(density=0.45, drag_cd=1.2, drag_v=0.6, wind_cd=0.8,
-                         tension=5000.0, compression=500.0, shear=500.0, bending=150.0,
+    "wool_pleated": dict(density=0.45, drag_cd=1.2, drag_v=0.6, wind_cd=0.3,
+                         tension=5000.0, compression=500.0, shear=500.0, bending=100.0,
                          tension_damping=8.0, shear_damping=5.0, bending_damping=0.5,
-                         distance=0.004, self_distance=0.002, friction=2.0, self_friction=3.0),
+                         distance=0.004, self_distance=0.002, friction=2.0, self_friction=3.0,
+                         impulse_clamp=0.1, self_impulse_clamp=0.1),
     # lined wool cape: wool 0.3 + a thin lining 0.05
-    "wool_lined": dict(density=0.35, drag_cd=1.2, drag_v=0.6, wind_cd=0.8,
+    "wool_lined": dict(density=0.35, drag_cd=1.2, drag_v=0.6, wind_cd=0.3,
                        tension=5000.0, compression=500.0, shear=500.0, bending=60.0,
                        tension_damping=8.0, shear_damping=5.0, bending_damping=0.5,
-                       distance=0.004, self_distance=0.0015, friction=2.0, self_friction=3.0),
+                       distance=0.004, self_distance=0.0015, friction=2.0, self_friction=3.0,
+                       impulse_clamp=0.1, self_impulse_clamp=0.1),
     # DESIGN.md start values for other fabrics (not tuned yet)
-    "cotton": dict(density=0.15, drag_cd=1.2, drag_v=0.6, wind_cd=0.8,
+    "cotton": dict(density=0.15, drag_cd=1.2, drag_v=0.6, wind_cd=0.3,
                    tension=5000.0, compression=300.0, shear=300.0, bending=20.0,
                    tension_damping=5.0, shear_damping=5.0, bending_damping=0.5,
                    distance=0.004, self_distance=0.003, friction=2.0, self_friction=3.0),
-    "silk": dict(density=0.08, drag_cd=1.2, drag_v=0.6, wind_cd=0.8,
+    "silk": dict(density=0.08, drag_cd=1.2, drag_v=0.6, wind_cd=0.3,
                  tension=5000.0, compression=200.0, shear=200.0, bending=5.0,
                  tension_damping=5.0, shear_damping=5.0, bending_damping=0.3,
                  distance=0.004, self_distance=0.003, friction=1.5, self_friction=2.0),
@@ -114,17 +121,21 @@ FIGURES = {
                      dict(name="boots", source="Heroine.grinsegold_female_pirate_boots", decimate=0.2)],
             "belt": ["Belt"],
         },
-        collider_thickness=0.004,
+        # 4 mm let the knees carry the skirt's front hem through and snag it (edges stretched 5-15x in
+        # the walk); 8 mm with quality 20 and collision quality 8 keeps it outside
+        collider_thickness=0.008,
         pieces=[
             dict(name="skirt", source="Skirt", resample=dict(nu_src=224, nu=168, nv=50, wrap_u=True),
                  anchor="pelvis", pin=_mpfb2_skirt_pin, fabric="wool_pleated", colliders=["body"],
+                 self_margin=0.06,
                  collide_as=0.006, solidify=0.0028,
                  check=["Heroine.culturalibre_heroine_suit_1", "Heroine.grinsegold_female_pirate_boots"]),
             # the cape's grid has the same 56 rows on every column: 2-3 mm apart on the short columns over
             # the shoulders, which the self collision blows up; 1.4 cm along each column instead. Its 81
             # columns are 3-6 mm apart near the collar, so the cape's self distance is 1.5 mm (3 mm blew
             # it up too; every other column would allow 2 mm but loses the folds)
-            dict(name="cape", source="Cape", resample=dict(nu_src=81, spacing=0.014), anchor="spine_03", pin=_mpfb2_cape_pin, fabric="wool_lined",
+            dict(name="cape", source="Cape", resample=dict(nu_src=81, spacing=0.014), anchor="spine_03",
+                 self_margin=0.03, pin=_mpfb2_cape_pin, fabric="wool_lined",
                  colliders=["body", "belt", "skirt"], solidify=0.0035,
                  check=["Heroine.culturalibre_heroine_suit_1", "Heroine.toigo_bodice-style_top",
                         "Heroine.grinsegold_female_pirate_boots"]),

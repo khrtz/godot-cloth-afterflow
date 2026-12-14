@@ -97,8 +97,8 @@ def parse_args():
     p.add_argument("--name", default="reference")
     p.add_argument("--t0", type=float, default=None)
     p.add_argument("--t1", type=float, default=None)
-    p.add_argument("--quality", type=int, default=12)
-    p.add_argument("--collision-quality", type=int, default=4)
+    p.add_argument("--quality", type=int, default=20)
+    p.add_argument("--collision-quality", type=int, default=8)
     p.add_argument("--no-wind", action="store_true")
     p.add_argument("--no-self", action="store_true", help="(tests) no self collision")
     p.add_argument("--no-collision", action="store_true", help="(tests) no collision with the body")
@@ -215,6 +215,33 @@ def resample_columns(P, nu, nv, spacing, col_step=1):
     return np.concatenate(cols, axis=0), tris
 
 
+def geodesic_within(P, tris, seed, dist):
+    """Vertices within `dist` (along the mesh edges) of the seed vertices."""
+    import heapq
+    if dist <= 0:
+        return seed.copy()
+    nb = [[] for _ in range(len(P))]
+    for a, b in np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]):
+        L = float(np.linalg.norm(P[a] - P[b]))
+        nb[a].append((b, L))
+        nb[b].append((a, L))
+    d = np.full(len(P), np.inf)
+    h = []
+    for i in np.nonzero(seed)[0]:
+        d[i] = 0.0
+        h.append((0.0, int(i)))
+    heapq.heapify(h)
+    while h:
+        di, i = heapq.heappop(h)
+        if di > d[i] or di > dist:
+            continue
+        for j, L in nb[i]:
+            if di + L < d[j]:
+                d[j] = di + L
+                heapq.heappush(h, (d[j], j))
+    return d <= dist
+
+
 def build_piece(spec, arm, coll, rig):
     src = bpy.data.objects[spec["source"]]
     M = arm.matrix_world.inverted() @ src.matrix_world
@@ -285,10 +312,14 @@ def build_piece(spec, arm, coll, rig):
     vp = ob.vertex_groups.new(name="AF_pin")
     for i in np.nonzero(w > 1e-4)[0]:
         vp.add([int(i)], float(w[i]), "REPLACE")
-    # triangles whose vertices are all pinned take no part in the self collision (at the cape's collar the
-    # columns are 3 mm apart, closer than the self distance, and the pinned band blew the cloth up)
-    vx = ob.vertex_groups.new(name="AF_pinned")
-    vx.add([int(i) for i in np.nonzero(w > 0.5)[0]], 1.0, "REPLACE")
+    # no self collision on the pinned band and a margin below it (spec "self_margin", along the cloth):
+    # there the cloth lies on the body under the belt or the collar, the body collision presses the pleats
+    # together and the self collision pushes them apart again, stretching the edges by up to 60 %
+    me.calc_loop_triangles()
+    tris_ = np.array([tuple(t.vertices) for t in me.loop_triangles], np.int32)
+    near = geodesic_within(P, tris_, w > 0.5, spec.get("self_margin", 0.0))
+    vx = ob.vertex_groups.new(name="AF_noself")
+    vx.add([int(i) for i in np.nonzero(near)[0]], 1.0, "REPLACE")
     am = ob.modifiers.new("Armature", "ARMATURE")
     am.object = arm
     me.calc_loop_triangles()
@@ -333,7 +364,9 @@ def setup_cloth(ob, info, fab, coll, quality, cquality, n_frames):
     c.use_self_collision = True
     c.self_distance_min = fab["self_distance"]
     c.self_friction = fab["self_friction"]
-    c.vertex_group_self_collisions = "AF_pinned"
+    c.vertex_group_self_collisions = "AF_noself"
+    c.impulse_clamp = fab.get("impulse_clamp", 0.0)
+    c.self_impulse_clamp = fab.get("self_impulse_clamp", 0.0)
     pc = cm.point_cache
     pc.frame_start = 1
     pc.frame_end = n_frames + 2
@@ -531,7 +564,11 @@ def main():
         cm.collision_settings.use_collision = not a.no_collision
         if spec.get("collide_as"):
             add_collision(ob, spec["collide_as"])   # after the cloth: later pieces see the solved piece
-        pieces[spec["name"]] = dict(ob=ob, info=info, cm=cm, phys=phys, spec=spec,
+        tri = info["tris"]
+        e = np.unique(np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1), axis=0)
+        e_rest = info["rest"]
+        pieces[spec["name"]] = dict(ob=ob, info=info, cm=cm, phys=phys, spec=spec, e=e,
+                                    e_len=np.linalg.norm(e_rest[e[:, 0]] - e_rest[e[:, 1]], axis=1),
                                     out=np.zeros((n_rec, len(info["rest"]), 3), np.float32))
         log(f"{spec['name']}: {phys['vertices']} vertices, {phys['area_m2']:.3f} m^2, {phys['mass_kg']:.3f} kg, "
             f"K {phys['K']:.0f}, drag {phys['drag_rate_per_s']:.2f}/s")
@@ -612,10 +649,12 @@ def main():
             p["out"][k_rec] = co @ M[:3, :3].T + M[:3, 3]
             st[f"max_speed_{n}"] = float(np.linalg.norm(p["out"][k_rec] - p["out"][k_rec - 1], axis=1).max() * 60) \
                 if k_rec else 0.0
+            X = p["out"][k_rec]
+            st[f"stretch_{n}"] = float((np.linalg.norm(X[p["e"][:, 0]] - X[p["e"][:, 1]], axis=1) / p["e_len"]).max())
         stats.append(st)
         if k_rec % 30 == 0:
             el = time.time() - t_loop
-            sp_s = " ".join(f"{n} {st['max_speed_' + n]:5.2f}" for n in pieces)
+            sp_s = " ".join(f"{n} {st['max_speed_' + n]:5.2f} (stretch {st['stretch_' + n]:.2f})" for n in pieces)
             log(f"t={st['t']:6.3f} {frames[k_rec]['phase']:8s} step {step_times[-1]:.2f}s max speed {sp_s} m/s "
                 f"elapsed {el / 60:.1f} min")
     bake_s = time.time() - t_loop
