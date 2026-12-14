@@ -313,6 +313,7 @@ static RunStats run_course(FigureReference &f, const Vec3 &shift, float until, b
 	const Xform sx{ Quat(), shift };
 	// AF_REF_DUMP=<path>: every frame's reference in the figure's frame, one line per frame (exploring)
 	FILE *dump = std::getenv("AF_REF_DUMP") ? std::fopen(std::getenv("AF_REF_DUMP"), "w") : nullptr;
+	FILE *frames = std::getenv("AF_REF_FRAMES") ? std::fopen(std::getenv("AF_REF_FRAMES"), "w") : nullptr;
 	for (int fr = 0; fr <= n; fr++) {
 		const float t = fr * dt;
 		const Xform G = sx * crs.figure(t);
@@ -324,6 +325,34 @@ static RunStats run_course(FigureReference &f, const Vec3 &shift, float until, b
 				std::fprintf(dump, " %.5f %.5f %.5f", p.x, p.y, p.z);
 			}
 			std::fputc(10, dump);
+		}
+		if (frames != nullptr) {
+			// AF_REF_FRAMES=<path>: the inputs and the reference, figure frame, for prototyping step 4
+			const Xform inv = G.inverse();
+			if (fr == 0) {
+				std::fprintf(frames, "lattice %d %d\n", f.cols, f.rows);
+				for (int c = 0; c < f.cols; c++) {
+					for (int j = 0; j < f.rows; j++) {
+						const float sag = (f.ref.margin(c, j, 0.02f, f.rs) - f.rs.particle_radius) * 8.0f * 0.02f;
+						std::fprintf(frames, "p %d %d %.6f %.6f %.6f %.6f\n", c, j, f.ref.hoop_limit(c, j, f.rs), f.ref.hoop_rest(c, j),
+								j > 0 ? length(f.rest[size_t(c * f.rows + j)] - f.rest[size_t(c * f.rows + j - 1)]) : 0.0f, sag);
+					}
+				}
+			}
+			std::fprintf(frames, "frame %.4f %s\nbound", t, course::label(t));
+			for (float b : hoop_bounds(f)) {
+				std::fprintf(frames, " %.5f", b);
+			}
+			std::fprintf(frames, "\nshapes");
+			for (const RefShape &sh : f.shapes) {
+				const Vec3 a = inv * sh.a, b = inv * sh.b;
+				std::fprintf(frames, " %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f", a.x, a.y, a.z, b.x, b.y, b.z, sh.ra, sh.rb);
+			}
+			std::fprintf(frames, "\nx");
+			for (const Vec3 &p : now_ref) {
+				std::fprintf(frames, " %.5f %.5f %.5f", p.x, p.y, p.z);
+			}
+			std::fputc(10, frames);
 		}
 		rs.unresolved += f.ref.stats().unresolved;
 		rs.hoop_over += f.ref.stats().hoop_over;
@@ -399,6 +428,9 @@ static RunStats run_course(FigureReference &f, const Vec3 &shift, float until, b
 		for (int c = 0; c < f.cols; c++) {
 			prev_roots[size_t(c)] = inv * f.roots[size_t(c)];
 		}
+	}
+	if (frames != nullptr) {
+		std::fclose(frames);
 	}
 	if (dump != nullptr) {
 		std::fclose(dump);
