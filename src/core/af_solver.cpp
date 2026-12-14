@@ -1316,9 +1316,9 @@ void System::carry_pinched() {
 void System::update_pinched() {
 	stats_.pinched = 0;
 	// pinched: inside two shapes whose normals oppose each other where the cloth's constraints put it
-	// before the last contact pass, the two closing on it (the constraints could not take it out of
-	// both; a step that ends on the contacts pushes it out of the last one into the other, so the end of
-	// a step never shows it). A pinched particle is carried with the limb, kept out of the contacts and
+	// before the last contact pass, the two closing on it with no short way out of both (the constraints
+	// could not take it out of both; a step that ends on the contacts pushes it out of the last one into
+	// the other, so the end of a step never shows it). A pinched particle is carried with the limb, kept out of the contacts and
 	// not moved by the constraints (w = 0) until the two no longer close on it inside both
 	constexpr float kMargin = -0.002f;
 	constexpr float kHold = -0.002f;
@@ -1375,12 +1375,29 @@ void System::update_pinched() {
 					return cu.desc.radius_a + (cu.rb - cu.desc.radius_a) * t + params_[p].radius - length(x - lerp(ea, eb, t));
 				};
 				auto closing = [&](int u, int v) { return depth_at(u, false) + depth_at(v, false) > depth_at(u, true) + depth_at(v, true) + kClosing; };
+				// a groove, not jaws: the shortest move that takes the particle out of both (the least m with
+				// n_u . m >= d_u and n_v . m >= d_v, c = n_u . n_v) is under its radius. Two shapes that meet
+				// at a crease (a raised thigh and the hips, normals some 110 degrees apart) let a particle a
+				// few mm inside both out through the opening; taken for pinched, it was carried with the
+				// thigh into the hips. Jaws closing face to face (c -> -1) leave no such way out
+				auto way_out = [&](int u, int v) {
+					const float c = dot(nrm[u], nrm[v]);
+					const float du = std::max(0.0f, depth_at(u, false)), dv = std::max(0.0f, depth_at(v, false));
+					if (du - c * dv <= 0.0f) {
+						return dv; // out of v along its normal leaves u too
+					}
+					if (dv - c * du <= 0.0f) {
+						return du;
+					}
+					// both bind: |m|^2 = (du^2 + dv^2 - 2 c du dv) / (1 - c^2), no way out at c = -1
+					return std::sqrt((du * du + dv * dv - 2.0f * c * du * dv) / std::max(1e-12f, 1.0f - c * c));
+				};
 				int a = -1, b = -1;
 				float best = kOpposed;
 				for (int u = 0; u < nc; u++) {
 					for (int v = u + 1; v < nc; v++) {
 						const float dd = dot(nrm[u], nrm[v]);
-						if (dd < best && closing(u, v)) {
+						if (dd < best && closing(u, v) && way_out(u, v) >= params_[p].radius) {
 							best = dd;
 							a = u;
 							b = v;

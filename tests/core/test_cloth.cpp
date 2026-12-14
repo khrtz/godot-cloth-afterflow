@@ -1402,6 +1402,101 @@ TEST_CASE("cloth stage 0: a particle pinched between two shapes is carried with 
 	CHECK(s.waist_dev() < 1e-4f);
 }
 
+// Two round shapes with a particle the cloth holds inside both where they meet: in a groove (two
+// shapes that overlap at a crease, a raised thigh and the hips, their normals there some 115 degrees
+// apart) the particle leaves through the groove's opening by a move shorter than its radius; between
+// two shapes closing face to face (jaws) no such way out exists. Only the jaws pinch: a particle in a
+// groove taken for pinched was carried with the thigh as it closed on the hips, into the hips (5th
+// worker's trace of the course's landing, 9.3-9.95 s: 35-40 mm, the next edge stretched to 2-4.8).
+// Returns the particles' deepest place in the still shape (m, shown pose) and whether one was pinched.
+static void groove_or_jaws(bool jaws, float &depth, bool &pinched) {
+	System sys;
+	GroupSettings gs = Skirt::settings();
+	gs.kind = GroupKind::Sheet;
+	gs.tether_slack = -1.0f;
+	gs.bend_compliance = -1.0f;
+	gs.substeps = 4;
+	const int g = sys.add_group(gs);
+	sys.add_chain(g, 2);
+	sys.add_chain(g, 2);
+	const float R = 0.1f, r = 0.01f;
+	ColliderDesc d;
+	d.shape = ColliderShape::Capsule;
+	d.radius_a = d.radius_b = R;
+	d.half_height = 0.15f;
+	d.cloth_side = ClothSide::Radial;
+	const int still = sys.add_collider(d); // the hips
+	d.cloth_side = ClothSide::Root;
+	const int moving = sys.add_collider(d); // a thigh
+	sys.finalize();
+	sys.settings().gravity = Vec3();
+	// both capsules along X. Groove: centres 2 x 0.09 apart along Z, closing; the particle held 5 mm under
+	// the crease (2.8-3.4 mm inside both) by its edge to a fixed particle under the crease. Jaws: the thigh
+	// 0.21 m above the hips, closing; the particle between them held 5 mm inside both by its edge to a
+	// fixed particle 30 mm above it
+	const float a = 0.09f;
+	const Quat along_x = Quat::from_axis_angle(Vec3(0, 0, 1), 0.5f * kPi);
+	const float crease = std::sqrt((R + r) * (R + r) - a * a);
+	const Vec3 fixed0 = jaws ? Vec3(0, 0.03f, 0) : Vec3(0, 0, 0);
+	const Vec3 free0 = jaws ? Vec3(0, 0, 0) : Vec3(0, crease - 0.005f, 0);
+	for (int c = 0; c < 2; c++) {
+		const Vec3 dx(0.1f * float(c), 0, 0);
+		sys.params(c * 2).radius = sys.params(c * 2 + 1).radius = r;
+		sys.params(c * 2 + 1).stiffness = 0.0f;
+		sys.bind_position(c * 2) = fixed0 + dx;
+		sys.bind_position(c * 2 + 1) = free0 + dx;
+	}
+	sys.set_bind_valid(true);
+	const Quat down = Quat::from_axis_angle(Vec3(0, 0, 1), kPi);
+	depth = -1.0f;
+	pinched = false;
+	for (int f = 0; f <= 40; f++) {
+		sys.root_transform() = Xform();
+		// the thigh closes on the hips by 0.5 mm a frame
+		const float close = 0.0005f * float(f);
+		const float half = a - 0.5f * close;
+		const Vec3 under = jaws ? Vec3() : Vec3(0, std::sqrt((R + r) * (R + r) - half * half) - crease, -0.5f * close);
+		for (int c = 0; c < 2; c++) {
+			const Vec3 dx(0.1f * float(c), 0, 0);
+			sys.anim_position(c * 2) = fixed0 + under + dx;
+			// the free particles start at the crease (jaws: between the shapes, inside both)
+			sys.anim_position(c * 2 + 1) = (jaws ? Vec3(0, 0, 0) : Vec3(0, crease, 0)) + dx;
+		}
+		for (int b = 0; b < sys.bone_count(); b++) {
+			sys.anim_rotation(b) = down;
+		}
+		// the cloth's axis (a sheet's: its backstop frame's +Y) through the hips, so the body's side
+		// (Radial) is out of the hips
+		sys.backstop_frame(g) = Xform{ along_x, jaws ? Vec3(0.05f, -0.105f, 0) : Vec3(0.05f, 0, -a) };
+		if (jaws) {
+			sys.collider_transform(still) = Xform{ along_x, Vec3(0.05f, -0.105f, 0) };
+			sys.collider_transform(moving) = Xform{ along_x, Vec3(0.05f, 0.105f - close, 0) };
+		} else {
+			sys.collider_transform(still) = Xform{ along_x, Vec3(0.05f, 0, -a) };
+			sys.collider_transform(moving) = Xform{ along_x, Vec3(0.05f, 0, a - close) };
+		}
+		sys.advance(f == 0 ? 0.0f : 1.0f / 60.0f);
+		pinched = pinched || sys.stats().pinched > 0;
+		const Vec3 c = jaws ? Vec3(0.05f, -0.105f, 0) : Vec3(0.05f, 0, -a);
+		for (int k : { 1, 3 }) {
+			const Vec3 x = sys.output_position(k);
+			depth = std::max(depth, R - length(Vec3(0, x.y - c.y, x.z - c.z)));
+		}
+	}
+}
+
+TEST_CASE("cloth stage 0: a particle in a groove between two shapes is not pinched, one between closing jaws is") {
+	float depth = 0.0f;
+	bool pinched = false;
+	groove_or_jaws(false, depth, pinched);
+	MESSAGE("groove: pinched ", pinched, ", deepest in the hips ", depth * 1000.0f, " mm");
+	CHECK_FALSE(pinched);
+	CHECK(depth < 0.002f);
+	groove_or_jaws(true, depth, pinched);
+	MESSAGE("jaws: pinched ", pinched);
+	CHECK(pinched);
+}
+
 TEST_CASE("cloth stage 0: a cloth stepped at twice the rate leaves the chains of other groups as they were") {
 	// a hanging chain of 6 bones, with and without a skirt (two steps per system step) in the same
 	// system: the chain's particles must come out bit-identical
