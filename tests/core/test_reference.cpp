@@ -290,12 +290,6 @@ static const char *at(int i, int rows, char *buf) {
 	return buf;
 }
 
-// The clip changes of the course where the pose itself jumps: the jump's Jump_Start -> Jump_Loop at
-// 9.55 s (bench/course.gd pose(): the same weight, a different clip, in one frame).
-static bool clip_change(float t) {
-	return std::fabs(t - 9.55f) < 0.5f / 60.0f;
-}
-
 // continuity (d): a particle may move at most kLipschitz times the most a body point moved, plus kSlack
 constexpr float kLipschitz = 3.0f, kSlack = 0.002f;
 
@@ -376,7 +370,7 @@ static RunStats run_course(FigureReference &f, const Vec3 &shift, float until, b
 			std::snprintf(buf, sizeof(buf), "%.2f s %s %s", t, at(m.diag_at, f.rows, b1), course::label(t));
 			rs.diag_where = buf;
 		}
-		if (fr > 0 && !clip_change(t)) {
+		if (fr > 0) {
 			const float l = m.ref_move / std::max(m.body_move, 1e-4f);
 			if (m.ref_move > kLipschitz * m.body_move + kSlack) {
 				rs.jumps++;
@@ -577,6 +571,51 @@ TEST_CASE("reference: standing idle on the course, the legs do not push the refe
 	MESSAGE("idle 0-1.5 s: largest offset from the hung rest lattice ", worst * 1000.0f, " mm, least clearance over the margin ", clear * 1000.0f, " mm");
 	CHECK(worst < 1e-5f);
 	CHECK(clear > 0.0f);
+}
+
+// docs/DESIGN.md 3 (d): the course crossfades its clips (bench/course.gd CLIP_FADE); a clip changed in one
+// frame (the jump's Jump_Start -> Jump_Loop at 9.55 s) is a jump of the pose itself, tested here as a
+// teleport is: the reference stays outside the shapes through it, and within 0.5 s it is back, moving
+// with the body and the same as on the crossfaded course.
+TEST_CASE("reference: a clip changed in one frame: outside the shapes through it, back within 0.5 s") {
+	const course::Course blended(10.7f), cut(10.7f, true);
+	FigureReference a, b;
+	const float t_cut = course::kJumpT0 + course::kJumpClipT;
+	const float dt = 1.0f / 60.0f;
+	std::vector<Vec3> prev_ref, now_ref, prev_roots(size_t(b.cols));
+	std::vector<RefShape> prev_shapes;
+	float clear = 1e9f, cut_move = 0.0f, last_jump = -1.0f, off_after = 0.0f;
+	int unresolved = 0;
+	for (int fr = int(9.0f * 60.0f); fr <= int(10.6f * 60.0f); fr++) {
+		const float t = float(fr) * dt;
+		const Xform G = cut.figure(t);
+		a.pose(blended.figure(t), blend_pose(blended.pose(t)));
+		b.pose(G, blend_pose(cut.pose(t)));
+		unresolved += b.ref.stats().unresolved;
+		const RefFrame m = measure(b, G, prev_ref, prev_shapes, prev_roots, now_ref);
+		clear = std::min(clear, m.clear);
+		if (!prev_ref.empty() && m.ref_move > kLipschitz * m.body_move + kSlack) {
+			last_jump = t;
+			cut_move = std::max(cut_move, m.ref_move);
+		}
+		if (t >= t_cut + 0.5f) {
+			for (size_t i = 0; i < a.ref.positions().size(); i++) {
+				off_after = std::max(off_after, length(a.ref.positions()[i] - b.ref.positions()[i]));
+			}
+		}
+		prev_ref = now_ref;
+		prev_shapes = b.shapes_fig;
+		const Xform inv = G.inverse();
+		for (int c = 0; c < b.cols; c++) {
+			prev_roots[size_t(c)] = inv * b.roots[size_t(c)];
+		}
+	}
+	MESSAGE("clip cut at ", t_cut, " s: least clearance over the margin ", clear * 1000.0f, " mm, unresolved ", unresolved, "; last frame moving more than ", kLipschitz,
+			" x the body + ", kSlack * 1000.0f, " mm at ", last_jump, " s (most ", cut_move * 1000.0f, " mm); from ", t_cut + 0.5f, " s off the crossfaded course by ", off_after * 1000.0f, " mm");
+	CHECK(clear >= -1e-5f);
+	CHECK(unresolved == 0);
+	CHECK(last_jump < t_cut + 0.5f);
+	CHECK(off_after == 0.0f);
 }
 
 // M1 (docs/DESIGN.md 9): (a) and (d) over the course and the 32 perturbations. The columns, the hoops (over

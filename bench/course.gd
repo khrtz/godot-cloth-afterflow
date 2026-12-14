@@ -12,7 +12,8 @@ extends RefCounted
 ##   5.6 - 7.6   run -Z, 3.6 m/s (Sprint_Loop)
 ##   7.6 - 7.8   full stop from the run
 ##   7.8 - 9.0   idle
-##   9.0 - 10.9  jump: crouch, 0.45 s in the air (Jump_Start, Jump_Loop), landing (Jump_Land)
+##   9.0 - 10.9  jump: crouch, 0.45 s in the air (Jump_Start, crossfaded into Jump_Loop from 9.55 to
+##               9.70), landing (Jump_Land)
 ##  10.9 - 11.4  idle
 ##  11.4 - 12.8  crouch down, hold, stand up (Crouch_Idle_Loop)
 ##  12.8 - 13.2  idle
@@ -31,7 +32,10 @@ const JUMP_AIR := 0.45
 const CROUCH_T0 := 11.4
 const TELEPORT_T := 13.2
 const CUT_T := 14.2
+const CLIP_FADE := 0.15       # a change of clip is crossfaded over this
+const JUMP_CLIP_T := 0.25     # Jump_Start -> Jump_Loop, this long into the air
 
+var cut_clips := false        # change the clips in one frame instead (tested on its own)
 var _x := PackedFloat32Array()
 var _z := PackedFloat32Array()
 var _phase := PackedFloat32Array()
@@ -149,11 +153,14 @@ func pose(t: float) -> Dictionary:
 	if prep > 0.0:
 		blend.append(["Jump_Land", 0.17, prep])
 	if air > 0.0:
+		# Jump_Start -> Jump_Loop JUMP_CLIP_T into the air, crossfaded over CLIP_FADE (or in one frame:
+		# cut_clips, tested on its own as a teleport is)
 		var a := t - JUMP_T0
-		if a < 0.25:
-			blend.append(["Jump_Start", 0.2 + a, air])
-		else:
-			blend.append(["Jump_Loop", a - 0.25, air])
+		var k: float = (0.0 if a < JUMP_CLIP_T else 1.0) if cut_clips else smooth(JUMP_CLIP_T, JUMP_CLIP_T + CLIP_FADE, a)
+		if k < 1.0:
+			blend.append(["Jump_Start", 0.2 + a, air * (1.0 - k)])
+		if k > 0.0:
+			blend.append(["Jump_Loop", maxf(0.0, a - JUMP_CLIP_T), air * k])
 	if landing > 0.0:
 		blend.append(["Jump_Land", clampf(t - land, 0.0, 1.26), landing])
 	if crouch > 0.0:

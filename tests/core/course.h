@@ -118,6 +118,9 @@ static float smooth(float e0, float e1, float t) {
 namespace course {
 
 constexpr float kWalkSpeed = 1.3f, kRunSpeed = 3.6f, kJumpT0 = 9.3f, kJumpAir = 0.45f, kCrouchT0 = 11.4f;
+// a change of clip is crossfaded over kClipFade (bench/course.gd CLIP_FADE): the jump's Jump_Start ->
+// Jump_Loop from kJumpClipT into the air
+constexpr float kClipFade = 0.15f, kJumpClipT = 0.25f;
 
 static float speed(float t) {
 	const float walk1 = smooth(1.5f, 1.8f, t) * (1.0f - smooth(3.75f, 4.0f, t));
@@ -185,10 +188,11 @@ static float loop_offset(const char *name) {
 // position (feet on y = 0, plus the jump), heading and gait phase, integrated as bench/course.gd does
 struct Course {
 	std::vector<float> x, z, phase;
+	bool cut_clips = false; // the clip changes in one frame instead of crossfaded
 	float walk_len = clip_length("Walk_Loop"), run_len = clip_length("Sprint_Loop");
 	float walk_off = loop_offset("Walk_Loop"), run_off = loop_offset("Sprint_Loop");
 	static constexpr float kRate = 1000.0f;
-	explicit Course(float length) {
+	explicit Course(float length, bool cut = false) : cut_clips(cut) {
 		const int n = int(length * kRate) + 2;
 		float px = 0.0f, pz = 0.0f, ph = 0.0f;
 		const float dt = 1.0f / kRate;
@@ -247,8 +251,16 @@ struct Course {
 			b.push_back({ "Jump_Land", 0.17f, prep, false });
 		}
 		if (air > 0.0f) {
+			// Jump_Start -> Jump_Loop at kJumpClipT into the air (9.55 s): crossfaded over kClipFade, or in one
+			// frame (cut_clips: the cut is tested on its own, as a teleport is)
 			const float a = t - kJumpT0;
-			b.push_back(a < 0.25f ? ClipSample{ "Jump_Start", 0.2f + a, air, false } : ClipSample{ "Jump_Loop", a - 0.25f, air, false });
+			const float k = cut_clips ? (a < kJumpClipT ? 0.0f : 1.0f) : smooth(kJumpClipT, kJumpClipT + kClipFade, a);
+			if (k < 1.0f) {
+				b.push_back({ "Jump_Start", 0.2f + a, air * (1.0f - k), false });
+			}
+			if (k > 0.0f) {
+				b.push_back({ "Jump_Loop", std::max(0.0f, a - kJumpClipT), air * k, false });
+			}
 		}
 		if (landing > 0.0f) {
 			b.push_back({ "Jump_Land", std::min(1.26f, std::max(0.0f, t - land)), landing, false });
