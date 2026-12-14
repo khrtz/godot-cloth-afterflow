@@ -100,6 +100,7 @@ def parse_args():
     p.add_argument("--quality", type=int, default=20)
     p.add_argument("--collision-quality", type=int, default=8)
     p.add_argument("--no-wind", action="store_true")
+    p.add_argument("--checkpoint", type=int, default=150, help="write the frames baked so far every N frames (0: off)")
     p.add_argument("--no-self", action="store_true", help="(tests) no self collision")
     p.add_argument("--no-collision", action="store_true", help="(tests) no collision with the body")
     p.add_argument("--pieces", help="(tests) comma separated pieces to bake, default all")
@@ -540,12 +541,13 @@ def main():
     sc.collection.children.link(sim_coll)
     collider_sets = {}
     for set_name, entries in fig["collider_sets"].items():
-        collider_sets[set_name] = [collider_object(e, arm, sim_coll) for e in entries]
+        pairs = [(e, collider_object(e, arm, sim_coll)) for e in entries]
         if a.only_colliders:
-            collider_sets[set_name] = [o for o in collider_sets[set_name]
-                                       if any(k in o.name for k in a.only_colliders.split(","))]
-        for o in collider_sets[set_name]:
-            add_collision(o, a.collider_thickness or fig["collider_thickness"])
+            pairs = [(e, o) for e, o in pairs if any(k in o.name for k in a.only_colliders.split(","))]
+        collider_sets[set_name] = [o for _, o in pairs]
+        for e, o in pairs:
+            th = e.get("thickness") if isinstance(e, dict) else None
+            add_collision(o, th or a.collider_thickness or fig["collider_thickness"])
             o.collision.use_culling = a.culling
             log(f"collider {o.name}: {len(o.data.vertices)} vertices"
                 + (f", decimated to {o.modifiers['Decimate'].ratio:.2f}" if "Decimate" in o.modifiers else ""))
@@ -598,6 +600,77 @@ def main():
     def pose_dict(q):
         P = q["pose"]
         return {n: RF.godot_to_blender(P[i * 12: i * 12 + 12]) for i, n in zip(body_idx, body_names)}
+
+    to_g = np.array(C4.to_3x3())
+
+    def godot(P):
+        return (np.asarray(P) @ to_g.T).astype(np.float32)
+
+    def save(n_done, bake_s):
+        """Write the frames baked so far (a checkpoint, or all of them at the end)."""
+        arrays = {}
+        lat_names = []
+        for lat in fig["lattices"]:
+            if lat["piece"] not in pieces:
+                continue
+            p = pieces[lat["piece"]]
+            pts = lattice_rest_points(arm, rig, lat)
+            idx, w, off = embed(pts, p["info"]["rest"], p["info"]["tris"])
+            X = (p["out"][:n_done, idx.reshape(-1, 3)] * w.reshape(1, -1, 3, 1)).sum(axis=2)
+            n = f"{lat['chain']}_{pts.shape[0]}x{pts.shape[1]}"
+            lat_names.append(n)
+            arrays[f"grid_{n}"] = X.reshape((n_done,) + pts.shape).astype(np.float32)
+            arrays[f"grid_rest_{n}"] = godot(pts)
+            arrays[f"embed_{n}_tri"] = idx
+            arrays[f"embed_{n}_w"] = w.astype(np.float32)
+            arrays[f"embed_{n}_offset"] = off.astype(np.float32)
+            log(f"lattice {n}: {pts.shape[0]} x {pts.shape[1]}, rest offset from the surface median "
+                f"{np.median(np.abs(off)) * 1000:.1f} mm, max {np.abs(off).max() * 1000:.1f} mm")
+        for n, p in pieces.items():
+            me = p["ob"].data
+            sizes = np.array([len(f.vertices) for f in me.polygons], np.int32)
+            fv = np.empty(len(me.loops), np.int32)
+            me.loops.foreach_get("vertex_index", fv)
+            uv = np.empty(len(me.loops) * 2, np.float32)
+            me.uv_layers.active.data.foreach_get("uv", uv)
+            mi = np.empty(len(me.polygons), np.int32)
+            me.polygons.foreach_get("material_index", mi)
+            arrays[n] = p["out"][:n_done]
+            arrays[f"{n}_rest"] = godot(p["info"]["rest"])
+            arrays[f"{n}_face_sizes"] = sizes
+            arrays[f"{n}_face_verts"] = fv
+            arrays[f"{n}_loop_uv"] = uv.reshape(-1, 2)
+            arrays[f"{n}_material_index"] = mi
+            arrays[f"{n}_materials"] = np.array([m.name for m in me.materials])
+            arrays[f"{n}_pin"] = p["info"]["pin"].astype(np.float32)
+            arrays[f"{n}_tris"] = p["info"]["tris"]
+            for an, v in p["info"]["attrs"].items():
+                arrays[f"{n}_attr_{an}"] = v.astype(np.float32)
+        params = dict(figure=a.figure, fabrics=fabrics, time_scale=TIME_SCALE, vertex_mass=VERTEX_MASS, quality=a.quality,
+                      collision_quality=a.collision_quality, collider_thickness=fig["collider_thickness"],
+                      pre_blend=PRE_BLEND, pre_hold=PRE_HOLD, wind=not a.no_wind, wind_smooth_s=WIND_SMOOTH,
+                      wind_max=WIND_MAX, pieces={n: dict(p["phys"], source=p["spec"]["source"], anchor=p["spec"]["anchor"],
+                                                         colliders=p["spec"]["colliders"], solidify=p["spec"].get("solidify", 0.0))
+                                                 for n, p in pieces.items()},
+                      rec=os.path.relpath(rec_path, REPO), blender=bpy.app.version_string, bake_seconds=bake_s,
+                      frames=n_done, frames_planned=n_rec, preroll_frames=PRE_BLEND + PRE_HOLD)
+        os.makedirs(a.out, exist_ok=True)
+        path = os.path.join(a.out, a.name + ".npz")
+        np.savez_compressed(
+            path, t=np.array([q["t"] for q in frames[:n_done]]), phase=np.array([q["phase"] for q in frames[:n_done]]),
+            root=np.array([q["root"] for q in frames[:n_done]], np.float64),
+            root_sim=np.array([[R[0][3], R[1][3], R[2][3], math.atan2(R[0][2], R[2][2])] for R in roots_sim[:n_done]]),
+            pieces=np.array(list(pieces)), lattices=np.array(lat_names),
+            body_bones=np.array(body_names),
+            body_pose=np.array([[q["pose"][i * 12: i * 12 + 12] for i in body_idx] for q in frames[:n_done]], np.float32),
+            step_seconds=np.array(step_times, np.float32), params=np.array(json.dumps(params)), **arrays)
+        with open(os.path.join(a.out, a.name + "_log.json"), "w", encoding="utf-8") as f:
+            json.dump(dict(params=params, frames=stats), f, indent=1)
+        log(f"wrote {path} ({n_done}/{n_rec} frames, {os.path.getsize(path) / 1e6:.1f} MB), "
+            f"total {(time.time() - t_start) / 60:.1f} min")
+
+
+
 
     RF.apply_pose(arm, pose_dict(frames[0]))
     first_basis = {pb.name: pb.matrix_basis.copy() for pb in arm.pose.bones}
@@ -652,6 +725,12 @@ def main():
             X = p["out"][k_rec]
             st[f"stretch_{n}"] = float((np.linalg.norm(X[p["e"][:, 0]] - X[p["e"][:, 1]], axis=1) / p["e_len"]).max())
         stats.append(st)
+        bad = [n for n in pieces if st[f"stretch_{n}"] > 3.0 or st[f"max_speed_{n}"] > 15.0]
+        if bad:
+            log(f"WARNING t={st['t']:.3f}: " + ", ".join(
+                f"{n} stretch {st['stretch_' + n]:.1f} speed {st['max_speed_' + n]:.1f} m/s" for n in bad))
+        if a.checkpoint and k_rec and k_rec % a.checkpoint == 0:
+            save(k_rec + 1, time.time() - t_loop)
         if k_rec % 30 == 0:
             el = time.time() - t_loop
             sp_s = " ".join(f"{n} {st['max_speed_' + n]:5.2f} (stretch {st['stretch_' + n]:.2f})" for n in pieces)
@@ -659,71 +738,7 @@ def main():
                 f"elapsed {el / 60:.1f} min")
     bake_s = time.time() - t_loop
     log(f"baked {n_total} frames in {bake_s / 60:.1f} min ({bake_s / n_total:.2f} s per frame)")
-
-    to_g = np.array(C4.to_3x3())
-
-    def godot(P):
-        return (np.asarray(P) @ to_g.T).astype(np.float32)
-
-    arrays = {}
-    lat_names = []
-    for lat in fig["lattices"]:
-        if lat["piece"] not in pieces:
-            continue
-        p = pieces[lat["piece"]]
-        pts = lattice_rest_points(arm, rig, lat)
-        idx, w, off = embed(pts, p["info"]["rest"], p["info"]["tris"])
-        X = (p["out"][:, idx.reshape(-1, 3)] * w.reshape(1, -1, 3, 1)).sum(axis=2)
-        n = f"{lat['chain']}_{pts.shape[0]}x{pts.shape[1]}"
-        lat_names.append(n)
-        arrays[f"grid_{n}"] = X.reshape((n_rec,) + pts.shape).astype(np.float32)
-        arrays[f"grid_rest_{n}"] = godot(pts)
-        arrays[f"embed_{n}_tri"] = idx
-        arrays[f"embed_{n}_w"] = w.astype(np.float32)
-        arrays[f"embed_{n}_offset"] = off.astype(np.float32)
-        log(f"lattice {n}: {pts.shape[0]} x {pts.shape[1]}, rest offset from the surface median "
-            f"{np.median(np.abs(off)) * 1000:.1f} mm, max {np.abs(off).max() * 1000:.1f} mm")
-    for n, p in pieces.items():
-        me = p["ob"].data
-        sizes = np.array([len(f.vertices) for f in me.polygons], np.int32)
-        fv = np.empty(len(me.loops), np.int32)
-        me.loops.foreach_get("vertex_index", fv)
-        uv = np.empty(len(me.loops) * 2, np.float32)
-        me.uv_layers.active.data.foreach_get("uv", uv)
-        mi = np.empty(len(me.polygons), np.int32)
-        me.polygons.foreach_get("material_index", mi)
-        arrays[n] = p["out"]
-        arrays[f"{n}_rest"] = godot(p["info"]["rest"])
-        arrays[f"{n}_face_sizes"] = sizes
-        arrays[f"{n}_face_verts"] = fv
-        arrays[f"{n}_loop_uv"] = uv.reshape(-1, 2)
-        arrays[f"{n}_material_index"] = mi
-        arrays[f"{n}_materials"] = np.array([m.name for m in me.materials])
-        arrays[f"{n}_pin"] = p["info"]["pin"].astype(np.float32)
-        arrays[f"{n}_tris"] = p["info"]["tris"]
-        for an, v in p["info"]["attrs"].items():
-            arrays[f"{n}_attr_{an}"] = v.astype(np.float32)
-    params = dict(figure=a.figure, fabrics=fabrics, time_scale=TIME_SCALE, vertex_mass=VERTEX_MASS, quality=a.quality,
-                  collision_quality=a.collision_quality, collider_thickness=fig["collider_thickness"],
-                  pre_blend=PRE_BLEND, pre_hold=PRE_HOLD, wind=not a.no_wind, wind_smooth_s=WIND_SMOOTH,
-                  wind_max=WIND_MAX, pieces={n: dict(p["phys"], source=p["spec"]["source"], anchor=p["spec"]["anchor"],
-                                                     colliders=p["spec"]["colliders"], solidify=p["spec"].get("solidify", 0.0))
-                                             for n, p in pieces.items()},
-                  rec=os.path.relpath(rec_path, REPO), blender=bpy.app.version_string, bake_seconds=bake_s,
-                  frames=n_rec, preroll_frames=PRE_BLEND + PRE_HOLD)
-    os.makedirs(a.out, exist_ok=True)
-    path = os.path.join(a.out, a.name + ".npz")
-    np.savez_compressed(
-        path, t=np.array([q["t"] for q in frames]), phase=np.array([q["phase"] for q in frames]),
-        root=np.array([q["root"] for q in frames], np.float64),
-        root_sim=np.array([[R[0][3], R[1][3], R[2][3], math.atan2(R[0][2], R[2][2])] for R in roots_sim]),
-        pieces=np.array(list(pieces)), lattices=np.array(lat_names),
-        body_bones=np.array(body_names),
-        body_pose=np.array([[q["pose"][i * 12: i * 12 + 12] for i in body_idx] for q in frames], np.float32),
-        step_seconds=np.array(step_times, np.float32), params=np.array(json.dumps(params)), **arrays)
-    with open(os.path.join(a.out, a.name + "_log.json"), "w", encoding="utf-8") as f:
-        json.dump(dict(params=params, frames=stats), f, indent=1)
-    log(f"wrote {path} ({os.path.getsize(path) / 1e6:.1f} MB), total {(time.time() - t_start) / 60:.1f} min")
+    save(n_rec, bake_s)
 
 
 if __name__ == "__main__":

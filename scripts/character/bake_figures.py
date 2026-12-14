@@ -19,7 +19,8 @@ modifier after their cloth modifier). Keys of a piece:
                 P the rest positions in armature space (Blender axes), attrs the float point attributes
     fabric      key of FABRICS
     colliders   names of collider sets (``collider_sets``) and of earlier pieces. A collider set lists
-                objects by name, or proxies dict(name, source, bones=<prefixes kept>, decimate=<ratio>)
+                objects by name, or proxies dict(name, source, bones=<prefixes kept>, decimate=<ratio>,
+                thickness=<m, instead of the figure's collider_thickness>)
     collide_as  thickness when later pieces collide with this one (0 or missing: not a collider)
     solidify    drawn thickness (render_reference.py), outward
     check       closed body meshes under the piece, for the penetration check (check_reference.py)
@@ -112,12 +113,15 @@ FIGURES = {
         solver_bone_prefixes=("skirt_", "cape_", "hair_"),
         hide=["Skirt", "Cape", "HairStrands", "HairDriver", "Heroine.mindfront_eyebrows_09",
               "Heroine.mindfront_eyelashes_01", "Heroine.high-poly", "Collar", "Buckle", "Clasp_l", "Clasp_r"],
-        # the suit covers the body but the head and the hands: the hands are a proxy cut from the body
-        # (the whole body under the suit doubles every contact), the boots are decimated (31862 vertices)
+        # the suit covers the body but the head and the hands; the whole body under the suit would double
+        # every contact. The boots are decimated (31862 vertices). The hands are left out: in the course's
+        # idle they hang inside the skirt's bell at its sides, and as colliders (8 mm, and even 3 mm) they
+        # snagged the skirt there (edges 3-5x, 8.8 m/s); the hands may pass through the skirt's sides.
+        # A hands proxy for a figure whose hands stay outside its cloth:
+        #   dict(name="hands", source="Heroine.body", thickness=0.003,
+        #        bones=("hand_", "thumb_", "index_", "middle_", "ring_", "pinky_"))
         collider_sets={
             "body": ["Heroine.culturalibre_heroine_suit_1", "Heroine.toigo_bodice-style_top",
-                     dict(name="hands", source="Heroine.body",
-                          bones=("hand_", "thumb_", "index_", "middle_", "ring_", "pinky_")),
                      dict(name="boots", source="Heroine.grinsegold_female_pirate_boots", decimate=0.2)],
             "belt": ["Belt"],
         },
