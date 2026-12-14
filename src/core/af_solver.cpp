@@ -252,7 +252,6 @@ void System::finalize() {
 	}
 	link_rest_.assign(links_.size(), 0.0f);
 	pinch_col_.assign(n, -1);
-	ref_normal_.assign(cloths_.empty() ? 0 : n, Vec3());
 	pinch_local_.assign(n, Vec3());
 	side_mem_.assign(cloths_.empty() ? 0 : n * colliders_.size(), Vec3());
 	side_step_.assign(side_mem_.size(), -100);
@@ -470,9 +469,6 @@ void System::substep(float s0, float s1, float h) {
 	}
 	{
 		AF_PROF(0);
-		if (!ref_normal_.empty()) {
-			update_reference_normals();
-		}
 		apply_inertia(c0, c1, h);
 		predict(h);
 		carry_pinched();
@@ -1092,62 +1088,14 @@ void System::collide_point(int p, const Collider &col, bool record) {
 	}
 }
 
-// outward (optional, unit): the side the edge belongs on, for the links of a skirt or a cape. A link
-// that a leg went through is pushed out on that side (around the front of the leg), not along the
-// shortest way, which would leave the leg between the two chains.
-// The cheap tests of an edge against a round shape: false when it cannot touch it.
 // The side an edge of a cloth mesh leaves a shape on: the body's side for Radial colliders, else the
 // mean of the sides its two particles were last seen outside on (false: the nearest way out).
-bool System::reference_side(int p, const Collider &col, Vec3 &side) const {
-	if (ref_normal_.empty() || length_sq(ref_normal_[size_t(p)]) <= 0.0f) {
-		return false;
-	}
-	const Vec3 &xa = anim_step_[size_t(p)];
-	const float t = closest_t_on_segment(col.a1, col.b1, xa);
-	const float R = col.desc.radius_a + (col.rb - col.desc.radius_a) * t + params_[size_t(p)].radius;
-	if (length_sq(xa - lerp(col.a1, col.b1, t)) < R * R) {
-		return false; // the reference is inside the limb here: no side from it
-	}
-	side = ref_normal_[size_t(p)];
-	return true;
-}
-
-void System::update_reference_normals() {
-	for (const Group &g : groups_) {
-		if (g.cloth < 0) {
-			continue;
-		}
-		const Cloth &cl = cloths_[size_t(g.cloth)];
-		for (int k = 0; k < cl.columns(); k++) {
-			for (int r = 0; r < cl.rows(); r++) {
-				const int p = cl.particle(k, r);
-				Vec3 n = cl.frame(anim_step_, k, r).rotate(Vec3(0, 0, 1));
-				Vec3 o = anim_step_[size_t(p)] - g.axis_o;
-				o = o - g.axis_u * dot(o, g.axis_u);
-				if (dot(n, o) < 0.0f) {
-					n = -n;
-				}
-				ref_normal_[size_t(p)] = n;
-			}
-		}
-	}
-}
-
 bool System::cloth_edge_side(int a, int b, const Collider &col, Vec3 &side) const {
 	if (col.desc.cloth_side == ClothSide::Radial) {
 		const Group &g = groups_[chains_[particle_chain_[a]].group];
 		const Vec3 r = (x_[a] + x_[b]) * 0.5f - g.axis_o;
 		side = normalized(r - g.axis_u * dot(r, g.axis_u), Vec3());
 		return length_sq(side) > 0.0f;
-	}
-	{
-		Vec3 na, nb;
-		if (reference_side(a, col, na) && reference_side(b, col, nb)) {
-			side = normalized(na + nb, Vec3());
-			if (length_sq(side) > 0.0f) {
-				return true;
-			}
-		}
 	}
 	const int ci = int(&col - colliders_.data());
 	Vec3 sa, sb;
@@ -1315,14 +1263,6 @@ void System::collide_cloth_points(const Chain &c, const Collider &col) {
 				continue;
 			}
 		}
-		// a limb: the cloth belongs on the outer side of its reference surface (the animated lattice,
-		// which follows the legs): the front of a skirt over a lifted thigh is on top of it. Where the
-		// reference itself is inside the limb, the side the particle was last seen on.
-		if (reference_side(p, col, side)) {
-			collide_point_sided(p, col, side, false);
-			side_step_[k] = step_count_;
-			continue;
-		}
 		// the nearest way out, unless it is across the shape from the side the particle came from
 		if (!remembered_side(p, ci, side) || length_sq(side) < 1e-10f || dot(d, side) >= 0.0f) {
 			collide_point(p, col, false);
@@ -1336,6 +1276,7 @@ void System::collide_cloth_points(const Chain &c, const Collider &col) {
 	}
 }
 
+// The cheap tests of an edge against a round shape: false when it cannot touch it.
 bool System::edge_may_touch(int a, int b, const Collider &col) const {
 	const ColliderDesc &d = col.desc;
 	if (d.shape != ColliderShape::Capsule && d.shape != ColliderShape::Sphere) {
@@ -1368,6 +1309,9 @@ bool System::edge_may_touch(int a, int b, const Collider &col) const {
 	return length_sq(mid - lerp(col.a1, col.b1, tm)) <= reach * reach;
 }
 
+// outward (optional, unit): the side the edge belongs on, for the links of a skirt or a cape. A link
+// that a leg went through is pushed out on that side (around the front of the leg), not along the
+// shortest way, which would leave the leg between the two chains.
 void System::collide_edge(int a, int b, const Collider &col, const Vec3 *outward) {
 	const ColliderDesc &d = col.desc;
 	const float rb = col.rb;

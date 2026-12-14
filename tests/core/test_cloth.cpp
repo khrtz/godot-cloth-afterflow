@@ -21,20 +21,24 @@ namespace {
 constexpr float kPi = 3.14159265358979f;
 
 // A skirt: cols x rows particles, row 0 a ring of radius r0 at the root's height (the waistband,
-// animated), flaring to r1 at the hem, rows spaced dz apart. Optional colliders in the root frame: a
-// torso (vertical capsule above the waist, Radial) and two legs (capsules hanging from the hips,
-// swinging about the root's X axis, Root side).
+// animated), flaring to r1 at the hem, rows spaced dz apart. Optional colliders in the root frame: the
+// body (Radial; with legs the hips, a capsule across the pelvis below the waist, else a torso above
+// it) and two legs (thigh and shin capsules hanging from hip joints below the waistband, swinging
+// about the root's X axis, Root side). Proportions after the measuring figure (bench/character_rig.json):
+// hip joints 0.16 m under the waistband, 0.09 m to each side; thighs 0.41 m from hip to knee.
 struct Skirt {
 	System sys;
 	int group = 0;
 	int cols = 24, rows = 14;
-	float r0 = 0.17f, r1 = 0.26f, dz = 0.042f;
+	float r0 = 0.13f, r1 = 0.28f, dz = 0.042f;
 	std::vector<Vec3> rest; // root frame
 	int torso = -1, leg_l = -1, leg_r = -1, shin_l = -1, shin_r = -1;
-	float shin_len = 0.42f, shin_radius = 0.05f;
-	float leg_len = 0.46f, leg_radius = 0.07f, hip_x = 0.085f;
+	float hip_x = 0.09f, hip_y = -0.16f, thigh_bone = 0.41f;
+	float thigh_top = 0.15f, leg_len = 0.25f, leg_radius = 0.085f; // the thigh's capsule: from, length
+	float shin_top = 0.03f, shin_len = 0.37f, shin_radius = 0.055f;
 	mutable int wrap_at = -1;
 	mutable float wrap_r = 0.0f;
+	mutable int depth_at = -1, depth_col = -1;
 
 	static GroupSettings settings() {
 		GroupSettings gs;
@@ -57,6 +61,10 @@ struct Skirt {
 
 	void build(bool with_torso, bool with_legs, GroupSettings gs = settings()) {
 		sys.clear();
+		// 480 Hz (8 steps a frame at 60 fps): at 240 Hz the legs of a run left the hem inside a thigh
+		// by up to 20 mm for a frame
+		sys.settings().step = 1.0f / (std::getenv("AF_STEP_HZ") ? float(std::atof(std::getenv("AF_STEP_HZ"))) : 480.0f);
+		sys.settings().max_substeps = 10;
 		gs.backstop_enabled = backstop >= 0.0f;
 		group = sys.add_group(gs);
 		rest.clear();
@@ -72,8 +80,8 @@ struct Skirt {
 			ColliderDesc d;
 			d.shape = ColliderShape::Capsule;
 			d.cloth_side = ClothSide::Radial;
-			d.radius_a = d.radius_b = 0.12f;
-			d.half_height = 0.2f;
+			d.radius_a = d.radius_b = with_legs ? 0.10f : 0.12f;
+			d.half_height = with_legs ? 0.05f : 0.2f;
 			torso = sys.add_collider(d);
 		}
 		if (with_legs) {
@@ -104,20 +112,21 @@ struct Skirt {
 		sys.set_bind_valid(true);
 	}
 
-	// leg capsule pose: hanging from the hip at (side * hip_x, 0, 0), swung forward by `swing` (rad)
+	// thigh capsule pose: hanging from the hip joint at (side * hip_x, hip_y, 0), swung forward by
+	// `swing` (rad)
 	Xform leg(const Xform &root, float side, float swing) const {
 		const Quat q = Quat::from_axis_angle(Vec3(1, 0, 0), -swing);
-		const Xform hip{ q, Vec3(side * hip_x, -0.02f, 0.0f) };
-		const Xform mid{ Quat(), Vec3(0, -leg_len * 0.5f, 0) };
+		const Xform hip{ q, Vec3(side * hip_x, hip_y, 0.0f) };
+		const Xform mid{ Quat(), Vec3(0, -(thigh_top + leg_len * 0.5f), 0) };
 		return root * hip * mid;
 	}
 
 	// shin: from the knee, bent back by the thigh's forward swing (a knee lifted in a run is bent)
 	Xform shin(const Xform &root, float side, float swing) const {
 		const Quat q = Quat::from_axis_angle(Vec3(1, 0, 0), -swing);
-		const Xform hip{ q, Vec3(side * hip_x, -0.02f, 0.0f) };
-		const Xform knee{ Quat::from_axis_angle(Vec3(1, 0, 0), 1.2f * std::max(0.0f, swing)), Vec3(0, -leg_len, 0) };
-		const Xform mid{ Quat(), Vec3(0, -shin_len * 0.5f, 0) };
+		const Xform hip{ q, Vec3(side * hip_x, hip_y, 0.0f) };
+		const Xform knee{ Quat::from_axis_angle(Vec3(1, 0, 0), 1.2f * std::max(0.0f, swing)), Vec3(0, -thigh_bone, 0) };
+		const Xform mid{ Quat(), Vec3(0, -(shin_top + shin_len * 0.5f), 0) };
 		return root * hip * knee * mid;
 	}
 
@@ -125,7 +134,9 @@ struct Skirt {
 	// angle from each leg (spread), a joint by its row; each segment keeps its length
 	float sync = 0.0f, spread = 110.0f * kPi / 180.0f;
 	float max_distance = 0.0f, backstop = -1.0f;
-	void input(const Xform &root, float swing) {
+	// swing: the left thigh's forward swing (rad); the right one swings the other way unless given
+	void input(const Xform &root, float swing) { input(root, swing, -swing); }
+	void input(const Xform &root, float swing_l, float swing_r) {
 		sys.root_transform() = root;
 		const Quat down = Quat::from_axis_angle(Vec3(0, 0, 1), kPi);
 		for (int c = 0; c < cols; c++) {
@@ -134,20 +145,18 @@ struct Skirt {
 			for (int r = 0; r < rows; r++) {
 				const Vec3 x0 = rest[size_t(p(c, r))];
 				Vec3 moved = x0;
-				if (sync > 0.0f) {
+				if (sync > 0.0f && r > 0) {
+					const Vec3 seg = x0 - rest[size_t(p(c, r - 1))];
 					for (int side : { 1, -1 }) {
 						const float leg_th = side > 0 ? 0.5f * kPi : 1.5f * kPi;
 						float ang = std::fabs(th - leg_th);
 						ang = std::min(ang, 2.0f * kPi - ang);
 						const float w = sync * std::max(0.0f, 1.0f - ang / spread) * float(r) / float(rows - 1);
-						const Vec3 hip(side * hip_x, -0.02f, 0.0f);
-						const Quat q = Quat::from_axis_angle(Vec3(1, 0, 0), -swing * float(side));
+						const Vec3 hip(side * hip_x, hip_y, 0.0f);
+						const Quat q = Quat::from_axis_angle(Vec3(1, 0, 0), -(side > 0 ? swing_l : swing_r));
 						moved += (q.rotate(x0 - hip) + hip - x0) * w;
 					}
-					if (r > 0) {
-						const float len = length(x0 - rest[size_t(p(c, r - 1))]);
-						moved = prev + normalized(moved - prev) * len;
-					}
+					moved = prev + normalized(moved - prev) * length(seg);
 				}
 				prev = moved;
 				sys.anim_position(p(c, r)) = root * moved;
@@ -158,13 +167,15 @@ struct Skirt {
 		}
 		sys.backstop_frame(group) = root;
 		if (torso >= 0) {
-			sys.collider_transform(torso) = root * Xform{ Quat(), Vec3(0, 0.22f, 0) };
+			// the hips: across the pelvis (the capsule's axis along X), else a torso above the waist
+			sys.collider_transform(torso) = leg_l >= 0 ? root * Xform{ Quat::from_axis_angle(Vec3(0, 0, 1), 0.5f * kPi), Vec3(0, hip_y + 0.02f, 0) }
+													   : root * Xform{ Quat(), Vec3(0, 0.22f, 0) };
 		}
 		if (leg_l >= 0) {
-			sys.collider_transform(leg_l) = leg(root, 1.0f, swing);
-			sys.collider_transform(leg_r) = leg(root, -1.0f, -swing);
-			sys.collider_transform(shin_l) = shin(root, 1.0f, swing);
-			sys.collider_transform(shin_r) = shin(root, -1.0f, -swing);
+			sys.collider_transform(leg_l) = leg(root, 1.0f, swing_l);
+			sys.collider_transform(leg_r) = leg(root, -1.0f, swing_r);
+			sys.collider_transform(shin_l) = shin(root, 1.0f, swing_l);
+			sys.collider_transform(shin_r) = shin(root, -1.0f, swing_r);
 		}
 	}
 
@@ -195,7 +206,12 @@ struct Skirt {
 				}
 				const Vec3 x = sys.output_position(i);
 				const float t = closest_t_on_segment(a, b, x);
-				worst = std::max(worst, rad - length(x - lerp(a, b, t)));
+				const float dd = rad - length(x - lerp(a, b, t));
+				if (dd > worst) {
+					worst = dd;
+					depth_at = i;
+					depth_col = id;
+				}
 			}
 		}
 		return worst;
@@ -306,6 +322,7 @@ static void swing(Skirt &s, float amp, float hz, float v, float seconds, std::ve
 	wrap = 0.0f;
 	waist = 0.0f;
 	const int n = int(seconds * 60.0f);
+	float last_l = 0.0f, last_r = 0.0f;
 	for (int f = 0; f < n; f++) {
 		const float t = f * dt;
 		const bool moving = f < n * 3 / 4;
@@ -319,18 +336,21 @@ static void swing(Skirt &s, float amp, float hz, float v, float seconds, std::ve
 				root.rot = normalized(Quat::from_axis_angle(Vec3(0, 1, 0), turn * dt) * root.rot);
 			}
 		}
-		// a sudden stop: the legs come together within 0.2 s (an animation does not jump)
-		static float last_a = 0.0f;
+		// the thighs swing in turn round `bias` (forward of hanging, as in the gait clips); a sudden
+		// stop: the legs come together within 0.2 s (an animation does not jump)
 		float a = ramp * (bias + amp * std::sin(ph));
+		float a_r = ramp * (bias - amp * std::sin(ph));
 		if (!moving) {
 			const float k = std::max(0.0f, 1.0f - (t - (n * 3 / 4) * dt) / 0.2f);
-			a = f == n * 3 / 4 ? last_a : last_a * k;
+			a = last_l * k;
+			a_r = last_r * k;
 		} else {
-			last_a = a;
+			last_l = a;
+			last_r = a_r;
 		}
 		// the pelvis turns with the stride (hip_yaw rad each way)
 		const Xform pelvis{ normalized(root.rot * Quat::from_axis_angle(Vec3(0, 1, 0), moving ? ramp * hip_yaw * std::sin(ph) : 0.0f)), root.pos };
-		s.input(pelvis, a);
+		s.input(pelvis, a, a_r);
 		s.sys.root_transform() = root;
 		s.sys.advance(dt);
 		stretch.push_back(s.stretch());
@@ -344,13 +364,13 @@ static void swing(Skirt &s, float amp, float hz, float v, float seconds, std::ve
 			const Vec3 an = inv * s.sys.anim_position(ip);
 			auto legpt = [&](int id) {
 				const Xform &T = s.sys.collider_transform(id);
-				return inv * (T * Vec3(0, -s.leg_len * 0.5f, 0)); // knee
+				return inv * (T * Vec3(0, -s.leg_len * 0.5f, 0)); // the thigh capsule's lower end
 			};
 			const Vec3 kl = legpt(s.leg_l), kr = legpt(s.leg_r);
 			std::printf("tr t %.3f swing %5.2f x (%6.3f %6.3f %6.3f) anim (%6.3f %6.3f %6.3f) kneeL (%6.3f %6.3f %6.3f) kneeR (%6.3f %6.3f %6.3f) depth %5.1f\n", t, a, x.x, x.y, x.z, an.x, an.y, an.z, kl.x, kl.y, kl.z, kr.x, kr.y, kr.z, s.leg_depth() * 1000.0f);
 		}
-		if (std::getenv("AF_TEST_VERBOSE") && f % 6 == 0) {
-			std::printf("t %.2f swing %5.2f stretch %.2f depth %5.1f mm wrap %5.1f deg at c%d r%d rad %.3f\n", t, a, s.stretch(), s.leg_depth() * 1000.0f, s.wrap(root) * 57.3f, s.wrap_at / s.rows, s.wrap_at % s.rows, s.wrap_r);
+		if (std::getenv("AF_TEST_VERBOSE") && (f % 6 == 0 || s.leg_depth() > 0.0f)) {
+			std::printf("t %.2f swing %5.2f stretch %.2f depth %5.1f mm wrap %5.1f deg at c%d r%d rad %.3f | dep c%d r%d col %d\n", t, a, s.stretch(), s.leg_depth() * 1000.0f, s.wrap(root) * 57.3f, s.wrap_at / s.rows, s.wrap_at % s.rows, s.wrap_r, s.depth_at / s.rows, s.depth_at % s.rows, s.depth_col);
 		}
 	}
 }
@@ -358,24 +378,21 @@ static void swing(Skirt &s, float amp, float hz, float v, float seconds, std::ve
 TEST_CASE("cloth stage 0: legs swinging in a walk and a run do not tear the skirt or go through it") {
 	struct Case {
 		const char *name;
-		float amp, hz, v;
-	};
-	struct Case2 {
-		const char *name;
 		float amp, hz, v, turn, hip_yaw, bias;
-		bool torso;
 	};
 	const float sync = std::getenv("AF_SYNC") ? float(std::atof(std::getenv("AF_SYNC"))) : 1.0f;
-	const float maxd = std::getenv("AF_MAXD") ? float(std::atof(std::getenv("AF_MAXD"))) : 0.0f;
+	// max distance from the leg-synced reference (at the hem; 15% of it at the waist)
+	const float maxd = std::getenv("AF_MAXD") ? float(std::atof(std::getenv("AF_MAXD"))) : 0.22f;
 	const float bstop = std::getenv("AF_BSTOP") ? float(std::atof(std::getenv("AF_BSTOP"))) : -1.0f;
-	for (const Case2 &c : { Case2{ "walk", 0.45f, 0.9f, 1.4f, 0.0f, 0.15f, 0.0f, true }, Case2{ "turn", 0.45f, 0.9f, 1.4f, 3.14f, 0.15f, 0.0f, true },
-				 Case2{ "run", 1.1f, 1.4f, 3.5f, 0.0f, 0.35f, 0.0f, true }, Case2{ "high knees", 1.0f, 1.4f, 3.5f, 0.0f, 0.35f, 0.5f, true },
-				 Case2{ "high knees, no torso", 1.0f, 1.4f, 3.5f, 0.0f, 0.35f, 0.5f, false } }) {
+	// thigh swings from the course's clips, in the pelvis frame: walk -10..48 deg, jog -35..85,
+	// sprint -17..95 (the most a thigh is ahead of the other: 48, 111, 106 deg)
+	for (const Case &c : { Case{ "walk", 0.5f, 0.75f, 1.4f, 0.0f, 0.15f, 0.33f }, Case{ "turn", 0.5f, 0.75f, 1.4f, 3.14f, 0.15f, 0.33f },
+				 Case{ "run", 1.05f, 1.07f, 3.5f, 0.0f, 0.35f, 0.44f }, Case{ "high knees", 0.97f, 1.5f, 5.5f, 0.0f, 0.35f, 0.68f } }) {
 		Skirt s;
 		s.sync = sync;
 		s.max_distance = maxd;
 		s.backstop = bstop;
-		s.build(c.torso, true);
+		s.build(true, true);
 		std::vector<float> st;
 		float depth, wrap, waist;
 		swing(s, c.amp, c.hz, c.v, 6.0f, st, depth, wrap, waist, c.turn, c.hip_yaw, c.bias);

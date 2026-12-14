@@ -360,10 +360,6 @@ private:
 	std::vector<Vec3> side_mem_;
 	std::vector<int> side_step_;
 	bool remembered_side(int p, int ci, Vec3 &side) const;
-	// cloth meshes: the outer normal of the animated (reference) surface at each particle, this step
-	std::vector<Vec3> ref_normal_;
-	void update_reference_normals();
-	bool reference_side(int p, const Collider &col, Vec3 &side) const;
 	// cloth meshes: particles pinched between two shapes (opposing normals: a skirt between thigh and
 	// belly) are carried with one of them (a limb rather than the body) and not solved while pinched
 	// (D. Baraff, A. Witkin, M. Kass, "Untangling Cloth", SIGGRAPH 2003, 4.2-4.4: flypapering)
