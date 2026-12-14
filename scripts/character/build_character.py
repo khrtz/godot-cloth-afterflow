@@ -98,13 +98,13 @@ RIG = "game_engine"
 ARM_DOWN_DEG = 14.0          # arm angle from vertical, baked into the rest pose
 ARM_FORWARD_DEG = 6.0
 
-# the skirt is a cloth mesh in the bench rig: a lattice of 24 columns x 10 rows of bones (row 0 on the
+# the skirt is a cloth mesh in the bench rig: a lattice of 30 columns x 10 rows of bones (row 0 on the
 # belt, row 9 on the hem), one bone per cloth particle. The spacing follows the sag of a straight edge
 # over a round leg (docs/DESIGN.md, 3): an edge of length c between two points on a leg of radius r cuts
 # c^2 / 8r into it, so 5 mm over a 10 cm thigh takes c <= sqrt(8 r 5 mm) = 6.3 cm. The columns are spaced
-# evenly along the hem (6.2 cm on the measuring figure; spaced by angle they were 5.1 to 6.8 cm on its
-# oval hem), the rows evenly down the 0.56 m columns (6.2 cm)
-SKIRT_COLUMNS, SKIRT_SEGMENTS = 24, 9
+# evenly along the hem (the hem cut clear of the standing legs is about 2.0 m round: 30 columns, 6.6 cm, a
+# sag of 5.4 mm over a 10 cm thigh, which the reference's margin takes in; spaced by angle they would vary with the oval hem), the rows evenly down the 0.56 m columns (6.2 cm)
+SKIRT_COLUMNS, SKIRT_SEGMENTS = 30, 9
 SKIRT_CLEAR = 0.025          # rest joints this far outside the shapes the skirt's reference is built round
                              # (its margin: 15 mm particle radius + up to 5 mm sag)
 SKIRT_STAND_SLACK = 0.004    # more than SKIRT_CLEAR round the standing legs: the radius is smoothed after
@@ -1195,7 +1195,7 @@ def skirt_row_cloth(verts, nu, zs, col_ang, cols):
     column c + 1 (the base mesh's ring at the joints' height, through the pleats' folds) and the rest
     distance of the two joints. Their ratio summed over a row is how far the pleats let the row's hoop
     open (docs/DESIGN.md 3, step 4 (A)); by column pair it swings with where the 28 folds fall between
-    the 24 columns."""
+    the columns."""
     rings = verts.reshape(len(zs), nu, 3)
     C, R = len(cols), len(cols[0]) - 1
     along, chords = np.zeros((C, R)), np.zeros((C, R))
