@@ -1,0 +1,41 @@
+{
+  "_doc": "SecondaryMotion setup of the measuring figure. Profile values: stiffness in Hz, drag in 1/s, lengths in metres, curves as [t, factor] from the root (t = 0) to the tip (t = 1).",
+  "node": { "substep_hz": 240, "max_substeps": 8, "iterations": 1, "teleport_distance": 1.0, "teleport_angle_degrees": 60 },
+  "groups": [
+    {
+      "name": "skirt", "root": "^skirt_c\\d+_1$", "member": "^skirt_c\\d+_\\d+$", "kind": "auto",
+      "end_length": 0.0766, "link_diagonal": true, "edge_collision": true, "collision_mask": 1,
+      "profile": {
+        "stiffness": 3.0, "stiffness_curve": [[0, 1.0], [1, 0.45]],
+        "drag": 3.0, "gravity_scale": 1.0, "radius": 0.02, "angle_limit_degrees": 75,
+        "tether": 0.25, "tether_curve": [[0, 0.3], [1, 1.0]], "backstop": 0.03,
+        "friction": 0.3, "max_stretch": 0.03,
+        "link_compliance": 0.00001, "link_max_stretch": 0.12, "link_max_compress": 0.7, "diagonal_compliance": 0.0001,
+        "follow_move": 0.7, "follow_rotate": 0.7, "max_move_speed": 2.5, "max_rotate_speed_degrees": 240, "max_particle_speed": 6.0
+      }
+    },
+    {
+      "name": "hair", "root": "^hair_c\\d+_1$", "member": "^hair_c\\d+_\\d+$", "kind": "chains",
+      "end_length": 0.0784, "edge_collision": true, "collision_mask": 6,
+      "profile": {
+        "stiffness": 2.5, "stiffness_curve": [[0, 1.0], [1, 0.35]],
+        "drag": 2.5, "gravity_scale": 1.0, "radius": 0.022, "angle_limit_degrees": 80,
+        "tether": 0.3, "tether_curve": [[0, 0.2], [1, 1.0]], "backstop": -1,
+        "friction": 0.2, "max_stretch": 0.03,
+        "follow_move": 0.6, "follow_rotate": 0.6, "max_move_speed": 2.5, "max_rotate_speed_degrees": 240, "max_particle_speed": 6.0
+      }
+    },
+    {
+      "name": "cape", "root": "^cape_c\\d+_1$", "member": "^cape_c\\d+_\\d+$", "kind": "auto",
+      "end_length": 0.1249, "link_diagonal": true, "edge_collision": true, "collision_mask": 7,
+      "profile": {
+        "stiffness": 2.0, "stiffness_curve": [[0, 1.0], [1, 0.4]],
+        "drag": 2.0, "gravity_scale": 1.0, "radius": 0.025, "angle_limit_degrees": 80,
+        "tether": 0.35, "tether_curve": [[0, 0.2], [1, 1.0]], "backstop": 0.02,
+        "friction": 0.3, "max_stretch": 0.03,
+        "link_compliance": 0.00001, "link_max_stretch": 0.10, "link_max_compress": 0.6, "diagonal_compliance": 0.0001,
+        "follow_move": 0.55, "follow_rotate": 0.6, "max_move_speed": 2.5, "max_rotate_speed_degrees": 240, "max_particle_speed": 6.0
+      }
+    }
+  ]
+}

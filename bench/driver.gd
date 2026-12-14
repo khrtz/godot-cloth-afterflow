@@ -1,0 +1,54 @@
+extends Node
+## Moves and poses the figure along the course once per frame, before the skeleton updates
+## (process_priority -100). In manual mode it also advances the skeleton's modifiers itself, with frame
+## times jittered around 1 / fps (for the frame-time jitter test), landing exactly on a 1/6 s grid.
+
+const Course := preload("res://bench/course.gd")
+
+var fig
+var course := Course.new()
+var feeder          # rigkit InertiaFeeder (standard rig) or null
+var probe           # bench/probe.gd
+var t := 0.0
+var done := false
+var manual := false
+var manual_fps := 60.0
+var jitter := 0.0
+var _seed := 12345
+var _first := true
+
+
+func _init() -> void:
+	process_priority = -100
+
+
+func _rand() -> float:
+	_seed = (_seed * 1103515245 + 12345) % 2147483648
+	return float(_seed) / 2147483648.0
+
+
+func _process(delta: float) -> void:
+	if done or fig == null:
+		return
+	var dt := delta
+	if manual:
+		dt = (1.0 / manual_fps) * (1.0 + jitter * (2.0 * _rand() - 1.0))
+		var grid: float = (floor(t * 6.0 + 1e-6) + 1.0) / 6.0
+		if t + dt > grid - 1e-6:
+			dt = grid - t
+	if _first:
+		dt = 0.0
+	t += dt
+	fig.position = course.position(t)
+	fig.rotation = Vector3(0, course.heading(t), 0)
+	fig.set_pose(course.pose(t))
+	if feeder != null:
+		feeder.step(fig.global_position, maxf(dt, 1e-4), _first)
+	if probe != null:
+		probe.time = t
+		probe.label = Course.label(t)
+	_first = false
+	if manual:
+		fig.skeleton.advance(dt)
+	if t >= Course.LENGTH:
+		done = true

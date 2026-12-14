@@ -114,6 +114,8 @@ struct Stats {
 	bool reset = false;
 	bool teleported = false;
 	int contacts = 0;
+	int point_tests = 0; // point / shape pairs past the bounds test (this frame)
+	int edge_tests = 0; // edge / shape pairs past the bounds test
 };
 
 class System {
@@ -188,6 +190,8 @@ private:
 		GroupSettings settings;
 		int first_chain = 0;
 		int chain_count = 0;
+		int first_link = 0;
+		int link_count = 0;
 		Xform backstop_prev, backstop_cur, backstop_step;
 	};
 	struct Chain {
@@ -200,6 +204,14 @@ private:
 	struct Collider {
 		ColliderDesc desc;
 		Xform prev, cur, step0, step1, last; // last = pose at the end of the last solved step
+		// world-space geometry of step0 / step1, made once per step by prepare_collider()
+		Vec3 a0, b0, a1, b1; // capsule / sphere axis ends
+		float rb = 0.0f; // radius at b
+		Vec3 normal; // plane
+		Xform inv1; // box
+		Vec3 lo, hi; // bounds of both poses plus the margin
+		float move = 0.0f; // how far the axis moved during the step (tunnelling is only possible beyond the radius)
+		bool bounded = true;
 	};
 	struct Link {
 		int a = 0, b = 0;
@@ -219,6 +231,8 @@ private:
 	void collide_point(int p, const Collider &col, bool record);
 	void collide_edge(int a, int b, const Collider &col);
 	float collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &col, float r, Vec3 &out_push) const;
+	void prepare_collider(Collider &col) const;
+	float margin_ = 0.0f; // largest particle radius (collider bounds are grown by it)
 
 	SystemSettings settings_;
 	std::vector<Group> groups_;
@@ -236,6 +250,15 @@ private:
 	std::vector<float> contact_push_; // normal correction this step (for friction)
 	std::vector<Vec3> contact_normal_;
 	std::vector<Vec3> felt_velocity_; // velocity of the felt root motion this step
+	// per-frame caches
+	std::vector<float> seg_rest_; // rest length of the segment ending at each particle
+	std::vector<float> link_rest_;
+	std::vector<float> cos_limit_; // cos(angle_limit), 2 = off
+	std::vector<float> damp_; // exp(-drag * h)
+	std::vector<float> shape_k_; // (2 pi f)^2
+	bool edge_pushed_ = false;
+	std::vector<Vec3> chain_lo_, chain_hi_; // chain bounds (with particle radii) for collision culling
+	void collide_group(int g, bool points_only, bool record);
 
 	// bones (one per chain segment)
 	std::vector<Quat> anim_rot_prev_, anim_rot_cur_, out_rot_;

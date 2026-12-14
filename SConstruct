@@ -28,3 +28,12 @@ if tests:
     objs += [tenv.Object("build/tests/test_solver" + tenv["OBJSUFFIX"], "tests/core/test_solver.cpp")]
     prog = tenv.Program("build/tests/sm_core_tests", objs)
     Default(prog)
+    bobjs = [o for o in objs[:-1]] + [tenv.Object("build/tests/bench_core" + tenv["OBJSUFFIX"], "tests/core/bench_core.cpp")]
+    bench = tenv.Program("build/tests/sm_core_bench", bobjs)
+    Default(bench)
+    if ARGUMENTS.get("profile_core", "no") == "yes":
+        penv = tenv.Clone()
+        penv.Append(CPPDEFINES=["SM_PROFILE"])
+        pobjs = [penv.Object("build/prof/" + os.path.splitext(os.path.basename(str(s)))[0] + penv["OBJSUFFIX"], s) for s in core_sources]
+        pobjs += [penv.Object("build/prof/bench_core" + penv["OBJSUFFIX"], "tests/core/bench_core.cpp")]
+        Default(penv.Program("build/prof/sm_core_bench_prof", pobjs))

@@ -3,6 +3,26 @@
 #include <algorithm>
 #include <cmath>
 
+#ifdef SM_PROFILE
+#include <chrono>
+#include <cstdio>
+namespace sm {
+double g_prof[8];
+long long g_count[8];
+struct ProfScope {
+	int k;
+	std::chrono::steady_clock::time_point t0;
+	explicit ProfScope(int kk) : k(kk), t0(std::chrono::steady_clock::now()) {}
+	~ProfScope() { g_prof[k] += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(); }
+};
+} // namespace sm
+#define SM_PROF(k) ProfScope prof_##k(k)
+#define SM_COUNT(k) g_count[k]++
+#else
+#define SM_PROF(k)
+#define SM_COUNT(k)
+#endif
+
 namespace sm {
 
 static constexpr float kPi = 3.14159265358979f;
@@ -111,6 +131,10 @@ void System::finalize() {
 	contact_push_.assign(n, 0.0f);
 	contact_normal_.assign(n, Vec3());
 	felt_velocity_.assign(n, Vec3());
+	seg_rest_.assign(n, 0.0f);
+	cos_limit_.assign(n, 2.0f);
+	damp_.assign(n, 1.0f);
+	shape_k_.assign(n, 0.0f);
 	const size_t nb = bone_chain_.size();
 	anim_rot_prev_.assign(nb, Quat());
 	anim_rot_cur_.resize(nb);
@@ -120,7 +144,9 @@ void System::finalize() {
 	// particle follows the animation on both sides)
 	links_.clear();
 	for (int gi = 0; gi < int(groups_.size()); gi++) {
-		const Group &g = groups_[gi];
+		Group &g = groups_[gi];
+		g.first_link = int(links_.size());
+		g.link_count = 0;
 		if (g.settings.kind == GroupKind::Chains || g.chain_count < 2) {
 			continue;
 		}
@@ -140,10 +166,14 @@ void System::finalize() {
 				}
 			}
 		}
+		g.link_count = int(links_.size()) - g.first_link;
 	}
+	chain_lo_.assign(chains_.size(), Vec3());
+	chain_hi_.assign(chains_.size(), Vec3());
 	for (size_t i = 0; i < n; i++) {
 		w_[i] = particle_index_[i] == 0 ? 0.0f : params_[i].inv_mass;
 	}
+	link_rest_.assign(links_.size(), 0.0f);
 	initialized_ = false;
 	reset_pending_ = true;
 	accumulator_ = 0.0;
@@ -184,8 +214,10 @@ void System::advance(float dt) {
 	if (!finalized_ || x_.empty()) {
 		return;
 	}
+	margin_ = 0.0f;
 	for (size_t i = 0; i < x_.size(); i++) {
 		w_[i] = particle_index_[i] == 0 ? 0.0f : params_[i].inv_mass;
+		margin_ = std::max(margin_, params_[i].radius);
 	}
 	if (!initialized_ || reset_pending_) {
 		snap_to_animation();
@@ -228,6 +260,17 @@ void System::advance(float dt) {
 	}
 
 	const double h = settings_.step;
+	// per-frame caches: rest lengths (bones do not stretch within a frame), damping, limits
+	for (size_t i = 0; i < x_.size(); i++) {
+		const ParticleParams &pp = params_[i];
+		seg_rest_[i] = particle_index_[i] == 0 ? 0.0f : length(anim_cur_[i] - anim_cur_[i - 1]);
+		cos_limit_[i] = pp.angle_limit > 0.0f ? std::cos(pp.angle_limit) : 2.0f;
+		damp_[i] = std::exp(-pp.drag * float(h));
+		shape_k_[i] = (kTau * pp.stiffness) * (kTau * pp.stiffness);
+	}
+	for (size_t i = 0; i < links_.size(); i++) {
+		link_rest_[i] = length(anim_cur_[links_[i].a] - anim_cur_[links_[i].b]);
+	}
 	if (dt > 0.0f) {
 		const double before = accumulator_; // time the solver is behind the previous frame
 		accumulator_ += dt;
@@ -267,6 +310,7 @@ void System::substep(float s0, float s1, float h) {
 	// the step starts where the last one ended (which may lie in the previous frame)
 	const Xform c0 = last_step_root_;
 	const Xform c1 = interpolate(root_prev_, root_cur_, s1);
+	SM_PROF(4);
 	// inputs are interpolated in the root's frame and carried by the interpolated root, so a turning
 	// character sweeps its pose along arcs, not chords
 	const Xform ip = root_prev_.inverse();
@@ -278,18 +322,27 @@ void System::substep(float s0, float s1, float h) {
 	for (Collider &c : colliders_) {
 		c.step0 = c.last;
 		c.step1 = c1 * interpolate(ip * c.prev, ic * c.cur, s1);
+		prepare_collider(c);
 	}
 	for (Group &g : groups_) {
 		g.backstop_step = c1 * interpolate(ip * g.backstop_prev, ic * g.backstop_cur, s1);
 	}
-	apply_inertia(c0, c1, h);
-	predict(h);
+	{
+		SM_PROF(0);
+		apply_inertia(c0, c1, h);
+		predict(h);
+	}
 	const int iters = std::max(1, settings_.iterations);
 	for (int it = 0; it < iters; it++) {
-		solve_constraints(h);
+		{
+			SM_PROF(1);
+			solve_constraints(h);
+		}
 		solve_self_collisions();
+		SM_PROF(2);
 		solve_collisions(it == iters - 1);
 	}
+	SM_PROF(3);
 	update_velocities(h);
 	for (Collider &c : colliders_) {
 		c.last = c.step1;
@@ -384,7 +437,7 @@ void System::solve_constraints(float h) {
 		for (int j = 1; j < c.count; j++) {
 			const int a = c.first_particle + j - 1;
 			const int b = c.first_particle + j;
-			const float rest = length(anim_step_[b] - anim_step_[a]);
+			const float rest = seg_rest_[b];
 			Vec3 d = x_[a] - x_[b];
 			float len = length(d);
 			if (len < 1e-9f) {
@@ -431,8 +484,7 @@ void System::solve_constraints(float h) {
 				const Vec3 d = x_[p] - target;
 				const float C = length(d);
 				if (C > 1e-9f) {
-					const float k = (kTau * pp.stiffness) * (kTau * pp.stiffness);
-					const float alpha = inv_h2 / k;
+					const float alpha = inv_h2 / shape_k_[p];
 					const float dl = -C / (w_[p] + alpha);
 					x_[p] += (d / C) * (w_[p] * dl);
 				}
@@ -444,8 +496,8 @@ void System::solve_constraints(float h) {
 					const Vec3 dir = seg / len;
 					const Vec3 want = normalized(anim_off);
 					const float c = clampf(dot(dir, want), -1.0f, 1.0f);
-					const float ang = std::acos(c);
-					if (ang > pp.angle_limit) {
+					if (c < cos_limit_[p]) {
+						const float ang = std::acos(c);
 						const Quat back = Quat::from_axis_angle(normalized(cross(dir, want), any_perpendicular(dir)), ang - pp.angle_limit);
 						x_[p] = x_[pa] + back.rotate(dir) * len;
 					}
@@ -454,9 +506,10 @@ void System::solve_constraints(float h) {
 		}
 	}
 	// c. links between neighbouring chains: a distance range [compress, stretch]
-	for (const Link &l : links_) {
+	for (size_t li = 0; li < links_.size(); li++) {
+		const Link &l = links_[li];
 		const GroupSettings &gs = groups_[l.group].settings;
-		const float rest = length(anim_step_[l.a] - anim_step_[l.b]);
+		const float rest = link_rest_[li];
 		const Vec3 d = x_[l.a] - x_[l.b];
 		const float len = length(d);
 		if (len < 1e-9f) {
@@ -516,48 +569,95 @@ void System::solve_constraints(float h) {
 	}
 }
 
+static inline bool outside(const Vec3 &p, const Vec3 &lo, const Vec3 &hi) {
+	return p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z;
+}
+
+// World-space geometry of a collider for this step (both poses), and its bounds.
+void System::prepare_collider(Collider &col) const {
+	const ColliderDesc &d = col.desc;
+	const bool round = d.shape == ColliderShape::Capsule || d.shape == ColliderShape::Sphere;
+	if (round) {
+		const float hh = d.shape == ColliderShape::Capsule ? d.half_height : 0.0f;
+		col.rb = d.shape == ColliderShape::Capsule ? d.radius_b : d.radius_a;
+		col.a0 = col.step0 * Vec3(0, -hh, 0);
+		col.b0 = col.step0 * Vec3(0, hh, 0);
+		col.a1 = col.step1 * Vec3(0, -hh, 0);
+		col.b1 = col.step1 * Vec3(0, hh, 0);
+		col.move = std::sqrt(std::max(length_sq(col.a1 - col.a0), length_sq(col.b1 - col.b0)));
+		const float m = std::max(d.radius_a, col.rb) + margin_ + 1e-3f;
+		col.lo = Vec3(std::min(std::min(col.a0.x, col.b0.x), std::min(col.a1.x, col.b1.x)) - m,
+				std::min(std::min(col.a0.y, col.b0.y), std::min(col.a1.y, col.b1.y)) - m,
+				std::min(std::min(col.a0.z, col.b0.z), std::min(col.a1.z, col.b1.z)) - m);
+		col.hi = Vec3(std::max(std::max(col.a0.x, col.b0.x), std::max(col.a1.x, col.b1.x)) + m,
+				std::max(std::max(col.a0.y, col.b0.y), std::max(col.a1.y, col.b1.y)) + m,
+				std::max(std::max(col.a0.z, col.b0.z), std::max(col.a1.z, col.b1.z)) + m);
+		col.bounded = true;
+	} else if (d.shape == ColliderShape::Box) {
+		col.inv1 = col.step1.inverse();
+		const Vec3 ex = col.step1.rot.rotate(Vec3(d.half_extents.x, 0, 0));
+		const Vec3 ey = col.step1.rot.rotate(Vec3(0, d.half_extents.y, 0));
+		const Vec3 ez = col.step1.rot.rotate(Vec3(0, 0, d.half_extents.z));
+		const Vec3 e(std::fabs(ex.x) + std::fabs(ey.x) + std::fabs(ez.x) + margin_ + 1e-3f,
+				std::fabs(ex.y) + std::fabs(ey.y) + std::fabs(ez.y) + margin_ + 1e-3f,
+				std::fabs(ex.z) + std::fabs(ey.z) + std::fabs(ez.z) + margin_ + 1e-3f);
+		col.lo = col.step1.pos - e;
+		col.hi = col.step1.pos + e;
+		col.bounded = true;
+	} else {
+		col.normal = col.step1.rot.rotate(Vec3(0, 1, 0));
+		col.bounded = false;
+	}
+}
+
 // Penetration of a sphere of radius r at x into the collider at its step1 pose, with x_prev and the
 // step0 pose used to catch a particle that went through a fast sphere or capsule. Returns the push
-// length (0 = none) and the push vector.
+// length (0 = none) and the push vector. Needs prepare_collider() for this step.
 float System::collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &col, float r, Vec3 &out_push) const {
 	const ColliderDesc &d = col.desc;
-	const Xform &X1 = col.step1;
+	if (col.bounded && outside(x, col.lo, col.hi) && outside(x_prev, col.lo, col.hi)) {
+		return 0.0f;
+	}
+	SM_COUNT(1);
+	const_cast<Stats &>(stats_).point_tests++;
 	switch (d.shape) {
 		case ColliderShape::Sphere:
 		case ColliderShape::Capsule: {
-			const float hh = d.shape == ColliderShape::Capsule ? d.half_height : 0.0f;
-			const Vec3 a1 = X1 * Vec3(0, -hh, 0);
-			const Vec3 b1 = X1 * Vec3(0, hh, 0);
-			const float t1 = closest_t_on_segment(a1, b1, x);
-			const Vec3 q1 = lerp(a1, b1, t1);
-			const float rb = d.shape == ColliderShape::Capsule ? d.radius_b : d.radius_a;
-			const float R1 = d.radius_a + (rb - d.radius_a) * t1 + r;
+			const float t1 = closest_t_on_segment(col.a1, col.b1, x);
+			const Vec3 q1 = lerp(col.a1, col.b1, t1);
+			const float R1 = d.radius_a + (col.rb - d.radius_a) * t1 + r;
 			const Vec3 dv = x - q1;
-			const float dist = length(dv);
+			const float dist2 = length_sq(dv);
+			if (dist2 >= R1 * R1) {
+				// outside now; it can only have gone through if the shape and the particle moved
+				// together further than the radius during the step
+				const float travel = col.move + length(x - x_prev);
+				if (travel < R1 * 0.9f) {
+					return 0.0f;
+				}
+			}
 			// went through? compare with the side the particle was on at the start of the step
-			const Xform &X0 = col.step0;
-			const Vec3 a0 = X0 * Vec3(0, -hh, 0);
-			const Vec3 b0 = X0 * Vec3(0, hh, 0);
-			const float t0 = closest_t_on_segment(a0, b0, x_prev);
-			const Vec3 n0 = x_prev - lerp(a0, b0, t0);
-			const float R0 = d.radius_a + (rb - d.radius_a) * t0 + r;
-			const float n0len = length(n0);
-			if (n0len >= R0 * 0.98f && dot(dv, n0) < 0.0f) {
+			const float t0 = closest_t_on_segment(col.a0, col.b0, x_prev);
+			const Vec3 n0 = x_prev - lerp(col.a0, col.b0, t0);
+			const float R0 = d.radius_a + (col.rb - d.radius_a) * t0 + r;
+			const float n0len2 = length_sq(n0);
+			if (n0len2 >= R0 * R0 * 0.96f && dot(dv, n0) < 0.0f) {
 				// relative path from n0 to dv passes within R of the axis?
 				const float tt = closest_t_on_segment(n0, dv, Vec3());
-				if (length(lerp(n0, dv, tt)) < R1) {
-					const Vec3 dir = n0 / n0len;
+				if (length_sq(lerp(n0, dv, tt)) < R1 * R1) {
+					const Vec3 dir = n0 / std::sqrt(n0len2);
 					const Vec3 target = q1 + dir * R1;
 					out_push = target - x;
 					return length(out_push);
 				}
 			}
-			if (dist < R1) {
+			if (dist2 < R1 * R1) {
+				const float dist = std::sqrt(dist2);
 				Vec3 dir;
 				if (dist > 1e-7f) {
 					dir = dv / dist;
 				} else {
-					dir = n0len > 1e-7f ? n0 / n0len : any_perpendicular(normalized(b1 - a1));
+					dir = n0len2 > 1e-14f ? n0 / std::sqrt(n0len2) : any_perpendicular(normalized(col.b1 - col.a1));
 				}
 				out_push = dir * (R1 - dist);
 				return R1 - dist;
@@ -565,8 +665,7 @@ float System::collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &
 			return 0.0f;
 		}
 		case ColliderShape::Box: {
-			const Xform inv = X1.inverse();
-			const Vec3 p = inv * x;
+			const Vec3 p = col.inv1 * x;
 			const Vec3 he = d.half_extents;
 			const Vec3 q(std::fabs(p.x) - he.x, std::fabs(p.y) - he.y, std::fabs(p.z) - he.z);
 			if (q.x > r || q.y > r || q.z > r) {
@@ -599,14 +698,13 @@ float System::collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &
 				const float sz = p.z < 0.0f ? -1.0f : 1.0f;
 				local = k == 0 ? Vec3(sx * push, 0, 0) : (k == 1 ? Vec3(0, sy * push, 0) : Vec3(0, 0, sz * push));
 			}
-			out_push = X1.rot.rotate(local);
+			out_push = col.step1.rot.rotate(local);
 			return length(out_push);
 		}
 		case ColliderShape::Plane: {
-			const Vec3 nrm = X1.rot.rotate(Vec3(0, 1, 0));
-			const float dist = dot(x - X1.pos, nrm);
+			const float dist = dot(x - col.step1.pos, col.normal);
 			if (dist < r) {
-				out_push = nrm * (r - dist);
+				out_push = col.normal * (r - dist);
 				return r - dist;
 			}
 			return 0.0f;
@@ -616,6 +714,7 @@ float System::collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &
 }
 
 void System::collide_point(int p, const Collider &col, bool record) {
+	SM_COUNT(0);
 	Vec3 push;
 	const float len = collision_push(x_[p], x_prev_[p], col, params_[p].radius, push);
 	if (len > 0.0f) {
@@ -633,10 +732,29 @@ void System::collide_edge(int a, int b, const Collider &col) {
 	if (d.shape != ColliderShape::Capsule && d.shape != ColliderShape::Sphere) {
 		return;
 	}
-	const float hh = d.shape == ColliderShape::Capsule ? d.half_height : 0.0f;
-	const float rb = d.shape == ColliderShape::Capsule ? d.radius_b : d.radius_a;
-	const Vec3 ca = col.step1 * Vec3(0, -hh, 0);
-	const Vec3 cb = col.step1 * Vec3(0, hh, 0);
+	SM_COUNT(2);
+	const Vec3 &xa = x_[a];
+	const Vec3 &xb = x_[b];
+	if (std::max(xa.x, xb.x) < col.lo.x || std::max(xa.y, xb.y) < col.lo.y || std::max(xa.z, xb.z) < col.lo.z ||
+			std::min(xa.x, xb.x) > col.hi.x || std::min(xa.y, xb.y) > col.hi.y || std::min(xa.z, xb.z) > col.hi.z) {
+		return;
+	}
+	const float rb = col.rb;
+	const Vec3 &ca = col.a1;
+	const Vec3 &cb = col.b1;
+	{
+		// bounding sphere of the edge against the axis: most edges stop here
+		const Vec3 mid = (xa + xb) * 0.5f;
+		const float half = 0.5f * length(xb - xa);
+		const float tm = closest_t_on_segment(ca, cb, mid);
+		const float reach = half + std::max(col.desc.radius_a, rb) + std::max(params_[a].radius, params_[b].radius);
+		SM_COUNT(3);
+		if (length_sq(mid - lerp(ca, cb, tm)) > reach * reach) {
+			return;
+		}
+	}
+	SM_COUNT(4);
+	stats_.edge_tests++;
 	float s, t;
 	closest_segment_segment(x_[a], x_[b], ca, cb, s, t);
 	if (s <= 0.0f || s >= 1.0f) {
@@ -659,6 +777,7 @@ void System::collide_edge(int a, int b, const Collider &col) {
 		return;
 	}
 	const float k = C / denom;
+	edge_pushed_ = true;
 	x_[a] += nrm * (wa * k);
 	x_[b] += nrm * (wb * k);
 	contact_push_[a] += wa * k;
@@ -667,53 +786,80 @@ void System::collide_edge(int a, int b, const Collider &col) {
 	contact_normal_[b] = nrm;
 }
 
-void System::solve_collisions(bool record) {
-	for (size_t ci = 0; ci < colliders_.size(); ci++) {
-		const Collider &col = colliders_[ci];
-		if (!col.desc.enabled) {
+static inline bool overlaps(const Vec3 &alo, const Vec3 &ahi, const Vec3 &blo, const Vec3 &bhi) {
+	return alo.x <= bhi.x && alo.y <= bhi.y && alo.z <= bhi.z && ahi.x >= blo.x && ahi.y >= blo.y && ahi.z >= blo.z;
+}
+
+// One group against every collider in its mask: chains are culled by their bounds first; edges
+// (segments and links) before points, so the points end outside.
+void System::collide_group(int gi, bool points_only, bool record) {
+	const Group &g = groups_[gi];
+	const GroupSettings &gs = g.settings;
+	for (int k = 0; k < g.chain_count; k++) {
+		const int ci = g.first_chain + k;
+		const Chain &c = chains_[ci];
+		Vec3 lo = x_[c.first_particle], hi = lo;
+		float r = 0.0f;
+		for (int j = 0; j < c.count; j++) {
+			const Vec3 &p = x_[c.first_particle + j];
+			lo = Vec3(std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z));
+			hi = Vec3(std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z));
+			r = std::max(r, params_[c.first_particle + j].radius);
+		}
+		chain_lo_[ci] = lo - Vec3(r, r, r);
+		chain_hi_[ci] = hi + Vec3(r, r, r);
+	}
+	for (const Collider &col : colliders_) {
+		if (!col.desc.enabled || (gs.collision_mask & col.desc.layer) == 0) {
 			continue;
 		}
-		for (const Group &g : groups_) {
-			if ((g.settings.collision_mask & col.desc.layer) == 0 || g.chain_count == 0) {
+		for (int k = 0; k < g.chain_count; k++) {
+			const int ci = g.first_chain + k;
+			if (col.bounded && !overlaps(chain_lo_[ci], chain_hi_[ci], col.lo, col.hi)) {
 				continue;
 			}
-			for (int k = 0; k < g.chain_count; k++) {
-				const Chain &c = chains_[g.first_chain + k];
-				if (g.settings.edge_collision) {
-					for (int j = 1; j < c.count; j++) {
-						collide_edge(c.first_particle + j - 1, c.first_particle + j, col);
-					}
-				}
+			const Chain &c = chains_[ci];
+			if (!points_only && gs.edge_collision) {
 				for (int j = 1; j < c.count; j++) {
-					collide_point(c.first_particle + j, col, record);
+					collide_edge(c.first_particle + j - 1, c.first_particle + j, col);
 				}
 			}
+			for (int j = 1; j < c.count; j++) {
+				collide_point(c.first_particle + j, col, record);
+			}
 		}
-		if (!links_.empty()) {
-			for (const Link &l : links_) {
-				const GroupSettings &gs = groups_[l.group].settings;
-				if (l.diagonal || !gs.edge_collision || (gs.collision_mask & col.desc.layer) == 0) {
+		if (!points_only && gs.edge_collision) {
+			for (int li = g.first_link; li < g.first_link + g.link_count; li++) {
+				const Link &l = links_[li];
+				if (l.diagonal) {
 					continue;
+				}
+				const int ca = particle_chain_[l.a];
+				const int cb = particle_chain_[l.b];
+				if (col.bounded) {
+					// the link spans both chains: test the union of their bounds
+					const Vec3 lo(std::min(chain_lo_[ca].x, chain_lo_[cb].x), std::min(chain_lo_[ca].y, chain_lo_[cb].y), std::min(chain_lo_[ca].z, chain_lo_[cb].z));
+					const Vec3 hi(std::max(chain_hi_[ca].x, chain_hi_[cb].x), std::max(chain_hi_[ca].y, chain_hi_[cb].y), std::max(chain_hi_[ca].z, chain_hi_[cb].z));
+					if (!overlaps(lo, hi, col.lo, col.hi)) {
+						continue;
+					}
 				}
 				collide_edge(l.a, l.b, col);
 			}
 		}
 	}
-	// the points last, so a pushed edge cannot leave a point inside
-	for (size_t ci = 0; ci < colliders_.size(); ci++) {
-		const Collider &col = colliders_[ci];
-		if (!col.desc.enabled) {
-			continue;
-		}
-		for (const Group &g : groups_) {
-			if (!g.settings.edge_collision || (g.settings.collision_mask & col.desc.layer) == 0) {
-				continue;
-			}
-			for (int k = 0; k < g.chain_count; k++) {
-				const Chain &c = chains_[g.first_chain + k];
-				for (int j = 1; j < c.count; j++) {
-					collide_point(c.first_particle + j, col, false);
-				}
+}
+
+void System::solve_collisions(bool record) {
+	edge_pushed_ = false;
+	for (int gi = 0; gi < int(groups_.size()); gi++) {
+		collide_group(gi, false, record);
+	}
+	// the points again when an edge moved them, so a pushed edge cannot leave a point inside
+	if (edge_pushed_) {
+		for (int gi = 0; gi < int(groups_.size()); gi++) {
+			if (groups_[gi].settings.edge_collision) {
+				collide_group(gi, true, false);
 			}
 		}
 	}
@@ -820,7 +966,7 @@ void System::update_velocities(float h) {
 		const ParticleParams &pp = params_[i];
 		const GroupSettings &gs = groups_[chains_[particle_chain_[i]].group].settings;
 		Vec3 v = (x_[i] - x_prev_[i]) * inv_h;
-		v *= std::exp(-pp.drag * h);
+		v *= damp_[i];
 		// friction on contact: take tangential speed away in proportion to the normal push
 		if (contact_push_[i] > 0.0f && pp.friction > 0.0f) {
 			const Vec3 nrm = contact_normal_[i];
@@ -849,6 +995,7 @@ void System::update_velocities(float h) {
 // cloth surface for Ring / Sheet groups, physics weight).
 void System::compute_output(float extra_time, float last_h) {
 	(void)last_h;
+	SM_PROF(5);
 	const Xform carry = root_cur_ * last_step_root_.inverse();
 	const size_t n = x_.size();
 	for (size_t i = 0; i < n; i++) {
@@ -866,8 +1013,9 @@ void System::compute_output(float extra_time, float last_h) {
 	for (Collider &c : colliders_) {
 		c.step0 = c.cur;
 		c.step1 = c.cur;
+		prepare_collider(c);
 	}
-	for (int pass = 0; pass < 2; pass++) {
+	for (int pass = 0; pass < 1; pass++) {
 		for (const Collider &col : colliders_) {
 			if (!col.desc.enabled) {
 				continue;
@@ -914,32 +1062,59 @@ void System::compute_output(float extra_time, float last_h) {
 			const int p1 = p0 + 1;
 			const Quat qa = anim_rot_cur_[bone];
 			const Vec3 da = anim_cur_[p1] - anim_cur_[p0];
-			const Vec3 target = out_x_[p1] - head;
 			const Vec3 dan = normalized(da);
-			const Vec3 tn = normalized(target, dan);
-			const Quat swing = rotation_between(dan, tn);
-			Quat q = swing * qa;
-			if (surface && left != right) {
-				const Chain &cl = chains_[left];
-				const Chain &cr = chains_[right];
-				if (j + 1 < cl.count && j + 1 < cr.count) {
-					const int pl = cl.first_particle + j + 1;
-					const int pr = cr.first_particle + j + 1;
-					Vec3 ta = swing.rotate(anim_cur_[pr] - anim_cur_[pl]);
-					Vec3 ts = out_x_[pr] - out_x_[pl];
-					ta = ta - tn * dot(ta, tn);
-					ts = ts - tn * dot(ts, tn);
-					if (length_sq(ta) > 1e-12f && length_sq(ts) > 1e-12f) {
-						// at most 60 degrees: neighbours that crossed over must not turn the bone inside out
-						const float ang = clampf(std::atan2(dot(cross(ta, ts), tn), dot(ta, ts)), -kPi / 3.0f, kPi / 3.0f);
-						q = Quat::from_axis_angle(tn, ang * gs.twist_to_surface) * q;
+			const float wgt = clampf(params_[p1].weight * gs.influence, 0.0f, 1.0f);
+			const float r1 = params_[p1].radius;
+			// the bone keeps its length, so a joint the solver pushed out of a shape may come back
+			// inside: turn the bone about its head until its end is outside (up to 3 tries)
+			Vec3 target = out_x_[p1] - head;
+			Quat qf;
+			Vec3 next;
+			for (int attempt = 0; attempt < 3; attempt++) {
+				const Vec3 tn = normalized(target, dan);
+				const Quat swing = rotation_between(dan, tn);
+				Quat q = swing * qa;
+				if (surface && left != right) {
+					const Chain &cl = chains_[left];
+					const Chain &cr = chains_[right];
+					if (j + 1 < cl.count && j + 1 < cr.count) {
+						const int pl = cl.first_particle + j + 1;
+						const int pr = cr.first_particle + j + 1;
+						Vec3 ta = swing.rotate(anim_cur_[pr] - anim_cur_[pl]);
+						Vec3 ts = out_x_[pr] - out_x_[pl];
+						ta = ta - tn * dot(ta, tn);
+						ts = ts - tn * dot(ts, tn);
+						if (length_sq(ta) > 1e-12f && length_sq(ts) > 1e-12f) {
+							// at most 60 degrees: neighbours that crossed over must not turn the bone inside out
+							const float ang = clampf(std::atan2(dot(cross(ta, ts), tn), dot(ta, ts)), -kPi / 3.0f, kPi / 3.0f);
+							q = Quat::from_axis_angle(tn, ang * gs.twist_to_surface) * q;
+						}
 					}
 				}
+				qf = wgt >= 0.9999f ? normalized(q) : normalized(slerp(qa, q, wgt));
+				next = head + (qf * qa.inverse()).rotate(da);
+				if (wgt <= 0.0f) {
+					break;
+				}
+				Vec3 total;
+				bool pushed = false;
+				for (const Collider &col : colliders_) {
+					if (!col.desc.enabled || (gs.collision_mask & col.desc.layer) == 0) {
+						continue;
+					}
+					Vec3 push;
+					if (collision_push(next + total, next + total, col, r1, push) > 0.0f) {
+						total += push;
+						pushed = true;
+					}
+				}
+				if (!pushed) {
+					break;
+				}
+				target = next + total - head;
 			}
-			const float wgt = clampf(params_[p1].weight * gs.influence, 0.0f, 1.0f);
-			const Quat qf = normalized(slerp(qa, q, wgt));
 			out_rot_[bone] = qf;
-			head = head + (qf * qa.inverse()).rotate(da);
+			head = next;
 			out_x_[p1] = head;
 		}
 	}

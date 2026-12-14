@@ -837,6 +837,8 @@ Dictionary SecondaryMotion::get_stats() const {
 	d["colliders"] = sys_.collider_count();
 	d["substeps"] = sys_.stats().substeps;
 	d["contacts"] = sys_.stats().contacts;
+	d["point_tests"] = sys_.stats().point_tests;
+	d["edge_tests"] = sys_.stats().edge_tests;
 	d["teleported"] = sys_.stats().teleported;
 	d["reset"] = sys_.stats().reset;
 	d["read_usec"] = last_read_usec_;
