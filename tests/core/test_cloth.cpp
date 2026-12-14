@@ -70,6 +70,7 @@ struct Skirt {
 			sys.settings().max_substeps = 10;
 		}
 		gs.substeps = std::getenv("AF_CLOTH_SUBSTEPS") ? std::atoi(std::getenv("AF_CLOTH_SUBSTEPS")) : 2;
+		gs.max_push_speed = std::getenv("AF_PUSHV") ? float(std::atof(std::getenv("AF_PUSHV"))) : 0.0f;
 		gs.backstop_enabled = backstop >= 0.0f;
 		group = sys.add_group(gs);
 		rest.clear();

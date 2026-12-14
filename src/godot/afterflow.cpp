@@ -545,6 +545,7 @@ void Afterflow::_ensure_built() {
 		gs.cloth_mesh = g->cloth_mesh && gs.kind != af::GroupKind::Chains;
 		gs.cloth_passes = g->cloth_passes;
 		gs.substeps = g->substeps;
+		gs.max_push_speed = g->max_push_speed;
 		m.core_group = sys_.add_group(gs);
 		m.backstop_bone = g->backstop_bone.is_empty() ? sk->get_bone_parent(found[0][0]) : sk->find_bone(g->backstop_bone);
 		gs.backstop_enabled = m.backstop_bone >= 0;

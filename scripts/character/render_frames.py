@@ -70,6 +70,7 @@ def parse_args():
     p.add_argument("--height", type=int, default=900)
     p.add_argument("--samples", type=int, default=64)
     p.add_argument("--camera", default="hero", choices=["hero", "face", "front", "single", "side", "back"])
+    p.add_argument("--only-afterflow", action="store_true", help="render the Afterflow figure alone, centred")
     p.add_argument("--test-pose", choices=["rest", "run"])
     p.add_argument("--name", help="output file name for a single frame (test pose / still)")
     p.add_argument("--no-labels", action="store_true")
@@ -553,7 +554,7 @@ def main():
     setup_render(args)
     src = char_collection()
     src_arm = [o for o in src.objects if o.type == "ARMATURE"][0]
-    single = args.camera in ("single",) or (args.camera == "face" and args.test_pose == "rest" and False)
+    single = args.camera in ("single",) or args.only_afterflow
     insts = []
     if single:
         insts.append(("afterflow", src_arm, 0.0))

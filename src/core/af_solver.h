@@ -85,6 +85,8 @@ struct GroupSettings {
 	// steps of this group per system step (shorter steps for a cloth mesh without making the chains
 	// pay for them); 1 = the system's step
 	int substeps = 1;
+	// the most the shapes move a particle in a step beyond their own motion, as a speed (m/s); 0 = off
+	float max_push_speed = 0.0f;
 	float hoop_stretch = 0.0f; // cloth mesh: across the rows, free up to this fraction (pleats opening)
 	float shear_range = 0.0f; // cloth mesh: diagonals free within this fraction, soft beyond
 	// inertia (fraction of the root motion that the particles simply follow)
@@ -373,11 +375,12 @@ private:
 	bool particle_on(size_t i) const { return group_on_[size_t(chains_[size_t(particle_chain_[i])].group)] != 0; }
 	void save_track(Track &t) const;
 	float reference_clearance(const Group &g, const Vec3 &x) const;
-	// cloth meshes: the side of each limb each particle's animated place is held on (limb frame)
-	std::vector<Vec3> ref_dir_;
-	bool ref_captured_ = false;
-	void capture_reference_sides();
-	void project_reference();
+	// the push cap of the current step (max_push_speed)
+	bool push_cap_on_ = false;
+	std::vector<Vec3> push_acc_, push_before_;
+	std::vector<float> push_cap_;
+	void begin_push_cap(float h);
+	void collide_capped(bool record);
 	void load_track(const Track &t);
 	// cloth meshes: the side of each round collider a particle was last seen outside on (per particle and
 	// collider) and the step it was seen; a particle found inside leaves on that side
