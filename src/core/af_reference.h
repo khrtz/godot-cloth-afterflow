@@ -14,8 +14,15 @@
 //  3. outward swing: each column is a chain in its own radial plane (the group's axis and the column);
 //     the segment to row r keeps its rest length and turns from where it hangs (step 2) outward, never
 //     inward, by the least angle that keeps its lower end the margin outside every driver shape;
-//  4. hoop smoothing: where two neighbours of a row are further apart than their rest distance times
-//     1 + hoop_slack, the one lifted less is turned on out until they are not (outward only);
+//  4. hoop smoothing: the row's particles are drawn together where two neighbours (the hoop) or a cell's
+//     diagonal are longer than the cloth lets them be: the hoop as far as the pleats open (measured on the
+//     mesh, `hoop_open`; else rest x (1 + hoop_slack)), the diagonals as the cell with both rows' pleats
+//     open and not sheared (Ptolemy: sqrt(L1 L2 + a b)). Each particle stays on its sphere round the
+//     particle above (the column keeps its rest lengths) but may leave its radial plane, toward the
+//     column a shape pushed out (the cloth beside a thigh slides round to it); it never turns inward of
+//     where it hangs, and a move into a shape walks out over the sphere (or is undone). Jacobi: every
+//     correction of an iteration comes from the same state and the particle takes their mean, a fixed
+//     number of iterations at most, so the result does not depend on the order of the columns;
 //  5. margin: the particle's radius plus the sag of a straight edge over a round shape: an edge of
 //     length c between two particles on a cylinder of radius r cuts c^2 / 8r into it. The render mesh
 //     runs straight between the bones, so where the author's columns are far apart the margin grows
@@ -39,8 +46,8 @@ struct ReferenceSettings {
 	Vec3 gravity_dir = Vec3(0.0f, -1.0f, 0.0f); // unit
 	float hang = 1.0f; // share of the turn toward the gravity (0 = carried by the frame as at rest)
 	float particle_radius = 0.015f;
-	float hoop_slack = 0.02f; // neighbours in a row may be this share over their rest distance
-	int hoop_passes = 3;
+	float hoop_slack = 0.02f; // where the lattice has no measured opening: neighbours in a row may be this share over their rest distance
+	int hoop_iterations = 24; // most Jacobi iterations of a row's hoop smoothing
 	float max_angle = 3.14159265358979f; // furthest a segment turns out from the group's axis (rad)
 	int max_steps = 64; // steps of the outward search per segment
 	// each segment starts its outward search from the way to its own hung rest place (below a shape the
@@ -51,6 +58,9 @@ struct ReferenceSettings {
 struct ReferenceStats {
 	int unresolved = 0; // segments that found no place outside the shapes within max_angle
 	int hoop_over = 0; // neighbours still further apart than allowed after the smoothing
+	int diag_over = 0; // cell diagonals still longer than allowed after the smoothing
+	int undone = 0; // smoothing moves undone (the particle could not get out of a shape over its sphere)
+	int iterations = 0; // Jacobi iterations over the frame
 	int steps = 0; // shape tests over the frame
 };
 
@@ -59,9 +69,13 @@ public:
 	// The rest lattice in the group's frame (the frame update() gets carries it to the world): the
 	// columns one after another, rows[c] particles each (row 0 first). closed: the last column's
 	// neighbour is the first. rest_down: the way the gravity pulls in the rest frame (a skirt standing: -Y).
-	void build(const std::vector<Vec3> &rest, const std::vector<int> &rows, bool closed, const Vec3 &rest_down = Vec3(0.0f, -1.0f, 0.0f));
+	// hoop_open: per particle (as rest), how far the cloth from it to the next column's particle of the
+	// row lets the hoop open, over their rest distance (the pleats; 0 or none: 1 + hoop_slack)
+	void build(const std::vector<Vec3> &rest, const std::vector<int> &rows, bool closed, const Vec3 &rest_down = Vec3(0.0f, -1.0f, 0.0f),
+			const std::vector<float> &hoop_open = {});
 	// a lattice whose columns all have the same rows
-	void build(const std::vector<Vec3> &rest, int columns, int rows, bool closed, const Vec3 &rest_down = Vec3(0.0f, -1.0f, 0.0f));
+	void build(const std::vector<Vec3> &rest, int columns, int rows, bool closed, const Vec3 &rest_down = Vec3(0.0f, -1.0f, 0.0f),
+			const std::vector<float> &hoop_open = {});
 
 	// frame: the group's frame this frame (rest -> world); roots: row 0 as animated (one per column);
 	// shapes: the driver shapes (world).
@@ -83,6 +97,11 @@ public:
 	// rest distance of (c, r) to (next_column(c), r); 0 where there is none (the end of an open ring, a
 	// row the next column does not reach)
 	float hoop_rest(int c, int r) const { return hoop_rest_[size_t(index(c, r))]; }
+	// the longest (c, r) to (next_column(c), r) may be (the pleats open)
+	float hoop_limit(int c, int r, const ReferenceSettings &s) const;
+	// the longest either diagonal of the cell between columns c and next_column(c), rows r - 1 and r, may
+	// be (r >= 1; both rows' pleats open, the cell not sheared)
+	float diag_limit(int c, int r, const ReferenceSettings &s) const;
 	// the margin (c, r) keeps outside a shape of radius `radius` at its nearest point
 	float margin(int c, int r, float radius, const ReferenceSettings &s) const;
 	const ReferenceStats &stats() const { return stats_; }
@@ -91,9 +110,15 @@ public:
 	static float shape_distance(const RefShape &sh, const Vec3 &p, float &radius);
 
 private:
-	float clearance(const Vec3 &p, int i, const RefShape *shapes, int shape_count, const ReferenceSettings &s);
+	// least (distance - margin) of p over the shapes particle i may meet this frame; worst: that shape
+	float clearance(const Vec3 &p, int i, const RefShape *shapes, const ReferenceSettings &s, int *worst = nullptr);
+	// the shapes particle i (row >= 1) may meet this frame: those its sphere round the particle above reaches
+	void gather_candidates(int c, int r, const RefShape *shapes, const ReferenceSettings &s);
 	// the least angle from `theta` on that puts the segment's end outside the shapes
-	float swing_out(const Vec3 &o, float len, const Vec3 &u, const Vec3 &v, float theta, int i, const RefShape *shapes, int shape_count, const ReferenceSettings &s);
+	float swing_out(const Vec3 &o, float len, const Vec3 &u, const Vec3 &v, float theta, int i, const RefShape *shapes, const ReferenceSettings &s);
+	// the segment's direction e walked over its sphere out of the shapes; false: still inside after max_steps
+	bool walk_out(const Vec3 &o, float len, Vec3 &e, int i, const RefShape *shapes, const ReferenceSettings &s);
+	void smooth_row(int r, const Vec3 &u, const RefShape *shapes, const ReferenceSettings &s);
 	Vec3 place(int c, int r, float th, const Vec3 &u) const;
 
 	std::vector<int> rows_, first_;
@@ -104,10 +129,17 @@ private:
 	std::vector<float> len_, theta_rest_; // per particle (row >= 1): the segment from the row above
 	std::vector<float> down_rest_, out_rest_d_; // per particle: its rest place from its column's root, down the axis and out
 	std::vector<float> hoop_rest_, sag_c2_; // per particle: rest distance to the next column; longest edge^2 for the sag
+	std::vector<float> hoop_open_; // per particle: the pleats' opening to the next column (0: 1 + hoop_slack)
+	std::vector<float> diag_rest_; // per particle (row >= 1): the longer rest diagonal of its cell to the next column
 	float normal_sign_ = 1.0f;
 
 	std::vector<Vec3> x_, n_, out_w_;
 	std::vector<float> theta_;
+	std::vector<int> column_cand_, cand_; // this frame: per column / per particle, the shapes it may meet
+	std::vector<int> col_first_, col_count_; // per column: its run in column_cand_
+	std::vector<int> cand_first_, cand_count_; // per particle: its run in cand_
+	std::vector<Vec3> acc_; // per column: the iteration's summed corrections
+	std::vector<int> acc_n_;
 	ReferenceStats stats_;
 };
 

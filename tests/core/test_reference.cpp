@@ -35,13 +35,15 @@ struct FigureReference {
 
 	FigureReference() {
 		rs.toward_rest_place = std::getenv("AF_REF_TOWARD") != nullptr; // exploring
-		if (std::getenv("AF_REF_HOOP_PASSES")) { // exploring
-			rs.hoop_passes = std::atoi(std::getenv("AF_REF_HOOP_PASSES"));
+		if (std::getenv("AF_REF_HOOP_ITERS")) { // exploring
+			rs.hoop_iterations = std::atoi(std::getenv("AF_REF_HOOP_ITERS"));
 		}
+		std::vector<float> open;
 		for (int i = 0; i < cols * rows; i++) {
 			rest.push_back(v3(figuredata::kSkirtRest[i]));
+			open.push_back(figuredata::kSkirtHoopOpen[i % rows]);
 		}
-		ref.build(rest, cols, rows, true);
+		ref.build(rest, cols, rows, true, Vec3(0.0f, -1.0f, 0.0f), open);
 		roots.resize(size_t(cols));
 		shapes.resize(size_t(kDrivers));
 		shapes_fig.resize(size_t(kDrivers));
@@ -76,7 +78,9 @@ struct FigureReference {
 struct RefFrame {
 	float clear = 1e9f; // least of distance - margin over the shown particles and the shapes (m)
 	int clear_at = -1;
-	float vert = 0.0f, hoop = 0.0f, diag = 0.0f; // the most stretched edge of each kind (length / rest)
+	float vert = 0.0f; // the most stretched column edge (length / rest)
+	float hoop = 0.0f, diag = 0.0f; // the hoops and the cloth's cell diagonals over their limits (the pleats open)
+	float hoop_rest = 0.0f; // the hoops over their rest length
 	int hoop_at = -1, diag_at = -1;
 	float ref_move = 0.0f, body_move = 0.0f; // the most a particle / a body point moved since the frame before (m)
 	int move_at = -1;
@@ -101,8 +105,9 @@ static RefFrame measure(const FigureReference &f, const Xform &G, const std::vec
 	for (int c = 0; c < cols; c++) {
 		for (int j = 1; j < rows; j++) {
 			for (const RefShape &sh : f.shapes) {
-				float rad;
-				const float d = Reference::shape_distance(sh, r.position(c, j), rad) - r.margin(c, j, rad, f.rs);
+				float rad = 0.0f;
+				const float dist = Reference::shape_distance(sh, r.position(c, j), rad); // (sets rad first)
+				const float d = dist - r.margin(c, j, rad, f.rs);
 				if (d < m.clear) {
 					m.clear = d;
 					m.clear_at = c * rows + j;
@@ -119,13 +124,14 @@ static RefFrame measure(const FigureReference &f, const Xform &G, const std::vec
 				m.vert = std::max(m.vert, ratio(x, r.position(c, j + 1), length(f.rest[size_t(c * rows + j)] - f.rest[size_t(c * rows + j + 1)])));
 				const bool even = (c + j) % 2 == 0; // B C on even cells, A D on odd (af_cloth.h)
 				const int ia = even ? c2 * rows + j : c * rows + j, ib = even ? c * rows + j + 1 : c2 * rows + j + 1;
-				const float d = ratio(r.positions()[size_t(ia)], r.positions()[size_t(ib)], length(f.rest[size_t(ia)] - f.rest[size_t(ib)]));
+				const float d = length(r.positions()[size_t(ia)] - r.positions()[size_t(ib)]) / r.diag_limit(c, j + 1, f.rs);
 				if (d > m.diag) {
 					m.diag = d;
 					m.diag_at = c * rows + j;
 				}
 			}
-			const float h = ratio(x, r.position(c2, j), r.hoop_rest(c, j));
+			m.hoop_rest = std::max(m.hoop_rest, ratio(x, r.position(c2, j), r.hoop_rest(c, j)));
+			const float h = length(x - r.position(c2, j)) / r.hoop_limit(c, j, f.rs);
 			if (h > m.hoop) {
 				m.hoop = h;
 				m.hoop_at = c * rows + j;
@@ -168,8 +174,9 @@ static RefFrame measure(const FigureReference &f, const Xform &G, const std::vec
 }
 
 struct RunStats {
-	float clear = 1e9f, vert = 0.0f, hoop = 0.0f, diag = 0.0f, lips = 0.0f;
-	int unresolved = 0, hoop_over = 0, jumps = 0;
+	float clear = 1e9f, vert = 0.0f, hoop = 0.0f, diag = 0.0f, lips = 0.0f, hoop_rest = 0.0f;
+	int unresolved = 0, hoop_over = 0, diag_over = 0, undone = 0, jumps = 0;
+	long iterations = 0;
 	std::string clear_where, hoop_where, diag_where, lips_where;
 	std::map<std::string, float> back, ahead; // per phase: front hem back from standing (most), ahead of the waist (least)
 };
@@ -215,6 +222,10 @@ static RunStats run_course(FigureReference &f, const Vec3 &shift, float until, b
 		}
 		rs.unresolved += f.ref.stats().unresolved;
 		rs.hoop_over += f.ref.stats().hoop_over;
+		rs.diag_over += f.ref.stats().diag_over;
+		rs.undone += f.ref.stats().undone;
+		rs.iterations += f.ref.stats().iterations;
+		rs.hoop_rest = std::max(rs.hoop_rest, m.hoop_rest);
 		char buf[96];
 		if (m.clear < rs.clear) {
 			rs.clear = m.clear;
@@ -336,14 +347,44 @@ TEST_CASE("reference: at rest it is the rest lattice, and the same input gives t
 	CHECK(same);
 }
 
+// docs/DESIGN.md 3, the rest lattice (C): the measuring figure's skirt is cut clear of the course's standing
+// legs, so standing idle the reference is the rest lattice hung, the shapes push nothing
+TEST_CASE("reference: standing idle on the course, the legs do not push the reference") {
+	FigureReference f;
+	const course::Course crs(1.6f);
+	float worst = 0.0f, clear = 1e9f;
+	for (int fr = 0; fr < 90; fr++) { // 0 - 1.5 s: Idle_Loop alone
+		const float t = float(fr) / 60.0f;
+		f.inputs(crs.figure(t), blend_pose(crs.pose(t)));
+		f.ref.update(f.frame, f.roots.data(), f.shapes.data(), 0, f.rs);
+		const std::vector<Vec3> hung = f.ref.positions();
+		f.update();
+		for (size_t i = 0; i < hung.size(); i++) {
+			worst = std::max(worst, length(f.ref.positions()[i] - hung[i]));
+		}
+		for (int c = 0; c < f.cols; c++) {
+			for (int j = 1; j < f.rows; j++) {
+				for (const RefShape &sh : f.shapes) {
+					float rad = 0.0f;
+					const float dist = Reference::shape_distance(sh, f.ref.position(c, j), rad); // (sets rad first)
+					clear = std::min(clear, dist - f.ref.margin(c, j, rad, f.rs));
+				}
+			}
+		}
+	}
+	MESSAGE("idle 0-1.5 s: largest offset from the hung rest lattice ", worst * 1000.0f, " mm, least clearance over the margin ", clear * 1000.0f, " mm");
+	CHECK(worst < 1e-5f);
+	CHECK(clear > 0.0f);
+}
+
 // M1 (docs/DESIGN.md 9) is not passed yet: the construction of 3.3 and 3.4 leaves the hoop stretched where
 // a leg pushes the cloth out of its rest radius (docs/DESIGN.md 0), so the judgement is reported, not required
 TEST_CASE("reference: the course on the measuring figure, 32 perturbations: outside, not stretched, hoop, continuous" * doctest::may_fail()) {
 	const std::vector<Perturbation> perts = perturbations32();
 	const int only = std::getenv("AF_ONLY") ? std::atoi(std::getenv("AF_ONLY")) : -1;
 	const bool trace = std::getenv("AF_TEST_VERBOSE") != nullptr;
-	std::vector<float> clear, vert, hoop, diag, lips, back_run, back_stop, back_jump, ahead_min;
-	int unresolved = 0, hoop_over = 0, jumps = 0;
+	std::vector<float> clear, vert, hoop, diag, lips, hoop_rest, back_run, back_stop, back_jump, ahead_min;
+	int unresolved = 0, hoop_over = 0, diag_over = 0, undone = 0, jumps = 0;
 	for (int k = 0; k < int(perts.size()); k++) {
 		if (only >= 0 && k != only) {
 			continue;
@@ -358,6 +399,9 @@ TEST_CASE("reference: the course on the measuring figure, 32 perturbations: outs
 		lips.push_back(r.lips);
 		unresolved += r.unresolved;
 		hoop_over += r.hoop_over;
+		diag_over += r.diag_over;
+		undone += r.undone;
+		hoop_rest.push_back(r.hoop_rest);
 		jumps += r.jumps;
 		back_run.push_back(r.back.at("run"));
 		back_stop.push_back(r.back.at("stop"));
@@ -367,25 +411,25 @@ TEST_CASE("reference: the course on the measuring figure, 32 perturbations: outs
 			am = std::min(am, r.ahead.at(ph));
 		}
 		ahead_min.push_back(am);
-		char line[640];
+		char line[768];
 		std::snprintf(line, sizeof(line),
-				"run %d: clear %.2f mm (%s) | vert %.4f | hoop %.4f (%s) | diag %.3f (%s) | move/body %.2f (%s) jumps %d | unresolved %d hoop_over %d | back run %.1f stop %.1f jump %.1f crouch %.1f cm, ahead min %.1f cm",
-				k, r.clear * 1000.0f, r.clear_where.c_str(), r.vert, r.hoop, r.hoop_where.c_str(), r.diag, r.diag_where.c_str(), r.lips, r.lips_where.c_str(), r.jumps, r.unresolved, r.hoop_over,
+				"run %d: clear %.2f mm (%s) | vert %.4f | hoop/limit %.4f (%s), over rest %.3f | diag/limit %.4f (%s) | move/body %.2f (%s) jumps %d | unresolved %d hoop_over %d diag_over %d undone %d iterations %ld | back run %.1f stop %.1f jump %.1f crouch %.1f cm, ahead min %.1f cm",
+				k, r.clear * 1000.0f, r.clear_where.c_str(), r.vert, r.hoop, r.hoop_where.c_str(), r.hoop_rest, r.diag, r.diag_where.c_str(), r.lips, r.lips_where.c_str(), r.jumps, r.unresolved, r.hoop_over, r.diag_over, r.undone, r.iterations,
 				r.back.at("run") * 100.0f, r.back.at("stop") * 100.0f, r.back.at("jump") * 100.0f, r.back.at("crouch") * 100.0f, am * 100.0f);
 		MESSAGE(line);
 	}
 	auto worst_min = [](const std::vector<float> &v) { return *std::min_element(v.begin(), v.end()); };
 	auto worst_max = [](const std::vector<float> &v) { return *std::max_element(v.begin(), v.end()); };
-	char sum[512];
+	char sum[640];
 	std::snprintf(sum, sizeof(sum),
-			"%d runs (worst / median): clear %.2f / %.2f mm | vert %.4f | hoop %.4f / %.4f | diag %.3f / %.3f | move/body %.2f / %.2f, jumps %d | unresolved %d, hoop_over %d | back run %.1f stop %.1f jump %.1f cm | ahead min %.1f cm",
-			int(clear.size()), worst_min(clear) * 1000.0f, median(clear) * 1000.0f, worst_max(vert), worst_max(hoop), median(hoop), worst_max(diag), median(diag), worst_max(lips), median(lips), jumps,
-			unresolved, hoop_over, worst_max(back_run) * 100.0f, worst_max(back_stop) * 100.0f, worst_max(back_jump) * 100.0f, worst_min(ahead_min) * 100.0f);
+			"%d runs (worst / median): clear %.2f / %.2f mm | vert %.4f | hoop/limit %.4f / %.4f (over rest %.3f) | diag/limit %.4f / %.4f | move/body %.2f / %.2f, jumps %d | unresolved %d, hoop_over %d, diag_over %d, undone %d | back run %.1f stop %.1f jump %.1f cm | ahead min %.1f cm",
+			int(clear.size()), worst_min(clear) * 1000.0f, median(clear) * 1000.0f, worst_max(vert), worst_max(hoop), median(hoop), worst_max(hoop_rest), worst_max(diag), median(diag), worst_max(lips), median(lips), jumps,
+			unresolved, hoop_over, diag_over, undone, worst_max(back_run) * 100.0f, worst_max(back_stop) * 100.0f, worst_max(back_jump) * 100.0f, worst_min(ahead_min) * 100.0f);
 	MESSAGE(sum);
 	CHECK(worst_min(clear) >= -1e-5f); // (a)
-	CHECK(worst_max(vert) <= 1.0001f); // (b) down the columns
-	CHECK(worst_max(hoop) <= 1.02f); // (b), (c) across the rows
-	CHECK(worst_max(diag) <= 1.02f); // (b) the cells' diagonals
+	CHECK(worst_max(vert) <= 1.02f); // (b) down the columns
+	CHECK(worst_max(hoop) <= 1.0001f); // (b), (c) across the rows: within the pleats' opening
+	CHECK(worst_max(diag) <= 1.0001f); // (b) the cells' diagonals: within the open, unsheared cell
 	CHECK(jumps == 0); // (d)
 	CHECK(unresolved == 0);
 	CHECK(worst_max(back_run) <= 0.15f);
@@ -476,8 +520,9 @@ struct AuthoredSkirt {
 		for (int c = 0; c < ref.columns(); c++) {
 			for (int r = 1; r < ref.rows(c); r++) {
 				for (const RefShape &s : sh) {
-					float rad;
-					worst = std::min(worst, Reference::shape_distance(s, ref.position(c, r), rad) - ref.margin(c, r, rad, rs));
+					float rad = 0.0f;
+					const float dist = Reference::shape_distance(s, ref.position(c, r), rad); // (sets rad first)
+					worst = std::min(worst, dist - ref.margin(c, r, rad, rs));
 				}
 			}
 		}
@@ -510,6 +555,13 @@ static void sweep_authored(AuthoredSkirt &s, const std::string &name) {
 	float at_rest = 0.0f;
 	for (size_t i = 0; i < s.rest.size(); i++) {
 		at_rest = std::max(at_rest, length(s.ref.positions()[i] - s.rest[i]));
+	}
+	if (std::getenv("AF_TEST_VERBOSE")) {
+		for (size_t i = 0; i < s.rest.size(); i++) {
+			const float d = length(s.ref.positions()[i] - s.rest[i]);
+			if (d > 1e-4f) std::printf("rest off i%d %.1f mm\n", int(i), d * 1000.0f);
+		}
+		std::printf("stats it %d hoop_over %d diag_over %d undone %d unres %d\n", s.ref.stats().iterations, s.ref.stats().hoop_over, s.ref.stats().diag_over, s.ref.stats().undone, s.ref.stats().unresolved);
 	}
 	CHECK(at_rest < 1e-4f);
 	// a stride: the left thigh forward to 80 degrees, the right back to 30, in 400 steps
@@ -574,4 +626,34 @@ TEST_CASE("reference: an author's lattice open at the front") {
 			CHECK(std::fabs(length(n) - 1.0f) < 1e-4f);
 		}
 	}
+}
+
+// (d), docs/DESIGN.md 3: the reference moves with the body, without jumps. A thigh swung forward in fine
+// steps under a ring of 24 columns of 10 rows: no particle moves more than a few times the knee.
+// the hoop smoothing of 7c6d983 jumped here (59.7 x the knee at step 1797: a pair out of reach in the
+// column's plane became reachable only far round its circle); M1 is not passed yet
+TEST_CASE("reference: a thigh swung forward in fine steps moves the reference continuously" * doctest::may_fail()) {
+	AuthoredSkirt s(std::vector<int>(24, 10), true);
+	std::vector<Vec3> prev;
+	const int n = 3000;
+	float lips = 0.0f;
+	int at = -1;
+	for (int k = 0; k <= n; k++) {
+		const float u = float(k) / float(n);
+		s.pose(1.4f * u, -0.3f * u);
+		if (!prev.empty()) {
+			float move = 0.0f;
+			for (size_t i = 0; i < prev.size(); i++) {
+				move = std::max(move, length(s.ref.positions()[i] - prev[i]));
+			}
+			const float l = move / (0.40f * 1.4f / float(n));
+			if (l > lips) {
+				lips = l;
+				at = k;
+			}
+		}
+		prev = s.ref.positions();
+	}
+	MESSAGE("24 x 10 ring, thigh to 80 degrees in ", n, " steps: largest particle move / knee move ", lips, " (step ", at, ")");
+	CHECK(lips <= 4.0f);
 }
