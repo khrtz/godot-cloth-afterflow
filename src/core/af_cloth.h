@@ -3,8 +3,9 @@
 // collides them and carries them with the character), the cloth only moves positions.
 //
 // The lattice: columns x rows, particle (c, r) of the owner's arrays at first[c] + r. Row 0 follows the
-// animation (the waistband). Each cell is cut into two triangles A B C and B D C (A = (c, r),
-// B = (c + 1, r), C = (c, r + 1), D = (c + 1, r + 1)); closed = the last column joins the first (a ring).
+// animation (the waistband). Each cell is cut into two triangles, A B C and B D C where c + r is even,
+// A B D and A D C where it is odd (A = (c, r), B = (c + 1, r), C = (c, r + 1), D = (c + 1, r + 1));
+// closed = the last column joins the first (a ring).
 //
 // Constraints, XPBD (M. Macklin, M. Mueller, N. Chentanez, MIG 2016) with the Lagrange multipliers kept
 // through the passes of one step and cleared at its start:
@@ -34,8 +35,8 @@ struct ClothParams {
 	float bend_compliance = 0.1f; // rad per unit force; < 0 = off
 	float tether_slack = 0.1f; // fraction over the geodesic rest distance; < 0 = off
 	int passes = 2; // Gauss-Seidel passes over the edges per step
-	float hoop_stretch = 0.25f; // across the rows: free up to this fraction over the rest length
-	float shear_range = 0.15f; // diagonals: free within this fraction of the rest length
+	float hoop_stretch = 0.0f; // across the rows: free up to this fraction over the rest length
+	float shear_range = 0.0f; // diagonals: free within this fraction of the rest length
 	float shear_compliance = 1e-4f; // diagonals beyond the free range
 	float top_length = 0.0f; // m down from the fixed row where the columns may stretch by top_stretch
 	float top_stretch = 0.10f;
@@ -46,7 +47,7 @@ public:
 	struct Edge {
 		int a = 0, b = 0;
 		float rest = 0.0f;
-		uint8_t kind = 0; // 0 down a column, 1 across a row, 2 diagonal of the triangles, 3 the other diagonal
+		uint8_t kind = 0; // 0 down a column, 1 across a row, 2 diagonal
 		float from_root = 0.0f; // rest distance of its upper end from the fixed row (columns)
 	};
 	struct Hinge {

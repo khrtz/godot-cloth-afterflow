@@ -30,18 +30,23 @@ void Cloth::build(const std::vector<int> &first, int rows, bool closed) {
 			edges_.push_back({ particle(k, r), particle((k + 1) % nc, r), 0.0f, 1 });
 		}
 	}
-	// the diagonal B -> C of every cell
+	// one diagonal per cell, alternating like a checkerboard (B -> C where c + r is even, A -> D where
+	// it is odd): with the same diagonal everywhere a shear (a skirt turning round the body) one way
+	// shortens every diagonal and meets only their soft side
 	std::vector<std::array<int, 3>> tris;
 	for (int k = 0; k < pairs; k++) {
 		const int k1 = (k + 1) % nc;
 		for (int r = 0; r + 1 < rows_; r++) {
 			const int A = particle(k, r), B = particle(k1, r), C = particle(k, r + 1), D = particle(k1, r + 1);
-			edges_.push_back({ B, C, 0.0f, 2 });
-			// the other diagonal braces the cell against shearing the other way (with one diagonal per
-			// cell, a twist that shortens it meets only the soft side: the skirt turned round the body)
-			edges_.push_back({ A, D, 0.0f, 3 });
-			tris.push_back({ A, B, C });
-			tris.push_back({ B, D, C });
+			if ((k + r) % 2 == 0) {
+				edges_.push_back({ B, C, 0.0f, 2 });
+				tris.push_back({ A, B, C });
+				tris.push_back({ B, D, C });
+			} else {
+				edges_.push_back({ A, D, 0.0f, 2 });
+				tris.push_back({ A, B, D });
+				tris.push_back({ A, D, C });
+			}
 		}
 	}
 	// a hinge on every edge two triangles share
@@ -164,7 +169,7 @@ void Cloth::solve_edges(std::vector<Vec3> &x, const std::vector<float> &w, float
 			float lo = 1.0f, hi = 1.0f;
 			if (e.kind == 1) {
 				hi = 1.0f + p.hoop_stretch;
-			} else if (e.kind >= 2) {
+			} else if (e.kind == 2) {
 				lo = 1.0f - p.shear_range;
 				hi = 1.0f + p.shear_range;
 			} else if (e.from_root < p.top_length) {
@@ -175,17 +180,23 @@ void Cloth::solve_edges(std::vector<Vec3> &x, const std::vector<float> &w, float
 				C = len - e.rest * hi;
 			} else if (len < e.rest * lo) {
 				C = len - e.rest * lo;
-			} else {
-				edge_lambda_[i] = 0.0f;
-				continue;
 			}
 			float &lambda = edge_lambda_[i];
-			// a stretched edge has lambda <= 0, a compressed one >= 0: an edge that changed side
-			// starts its new side from zero
+			if (C == 0.0f && lambda == 0.0f) {
+				continue;
+			}
+			// two one-sided constraints: stretched (lambda <= 0) and shrunk (lambda >= 0); the
+			// multiplier is projected onto its side (clamped), so an edge that changed side gives back
+			// only what it had taken
+			const bool stretched = C > 0.0f || (C == 0.0f && lambda < 0.0f);
+			const float alpha = stretched ? a_stretch : (e.kind == 2 ? a_shear : a_compress);
+			if (C == 0.0f) {
+				lambda = 0.0f;
+				continue;
+			}
 			if ((C > 0.0f && lambda > 0.0f) || (C < 0.0f && lambda < 0.0f)) {
 				lambda = 0.0f;
 			}
-			const float alpha = C > 0.0f ? a_stretch : (e.kind >= 2 ? a_shear : a_compress);
 			const float dl = (-C - alpha * lambda) / (wsum + alpha);
 			lambda += dl;
 			const Vec3 n = d / len;

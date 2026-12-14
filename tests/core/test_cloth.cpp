@@ -365,7 +365,7 @@ TEST_CASE("cloth stage 0: legs swinging in a walk and a run do not tear the skir
 		float amp, hz, v, turn, hip_yaw, bias;
 		bool torso;
 	};
-	const float sync = std::getenv("AF_SYNC") ? float(std::atof(std::getenv("AF_SYNC"))) : 0.0f;
+	const float sync = std::getenv("AF_SYNC") ? float(std::atof(std::getenv("AF_SYNC"))) : 1.0f;
 	const float maxd = std::getenv("AF_MAXD") ? float(std::atof(std::getenv("AF_MAXD"))) : 0.0f;
 	const float bstop = std::getenv("AF_BSTOP") ? float(std::atof(std::getenv("AF_BSTOP"))) : -1.0f;
 	for (const Case2 &c : { Case2{ "walk", 0.45f, 0.9f, 1.4f, 0.0f, 0.15f, 0.0f, true }, Case2{ "turn", 0.45f, 0.9f, 1.4f, 3.14f, 0.15f, 0.0f, true },

@@ -77,8 +77,8 @@ public:
 	AF_FLOAT(bend_compliance, 0.1f) // surface bending of Ring / Sheet groups (rad per unit force; < 0 = off)
 	AF_FLOAT(compress_compliance, 1e-4f) // cloth mesh: triangle edges shorter than at rest (soft: folds)
 	AF_FLOAT(tether_slack, 0.1f) // cloth mesh: room over the geodesic rest distance from the fixed row; < 0 = off
-	AF_FLOAT(hoop_stretch, 0.25f) // cloth mesh: edges across the rows are free up to this fraction over their rest length (pleats opening)
-	AF_FLOAT(shear_range, 0.15f) // cloth mesh: diagonals are free within this fraction of their rest length
+	AF_FLOAT(hoop_stretch, 0.0f) // cloth mesh: edges across the rows are free up to this fraction over their rest length (pleats opening)
+	AF_FLOAT(shear_range, 0.0f) // cloth mesh: diagonals are free within this fraction of their rest length
 	AF_FLOAT(gravity_falloff, 0.0f)
 	AF_FLOAT(follow_move, 0.6f)
 	AF_FLOAT(follow_rotate, 0.6f)

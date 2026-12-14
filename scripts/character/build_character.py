@@ -708,17 +708,23 @@ def chain_weight(anchor, cols, colf, s, n):
 
 def cloth_weight(cols, c0, u, s, n):
     """Barycentric weights of a point in the cloth lattice (bones cols[c][r] on the lattice points): cell
-    (c0, floor(s)), cut into the triangles A B C and B D C of the solver (A = (c, r), B = (c + 1, r),
-    C = (c, r + 1), D = (c + 1, r + 1)). Above the first row: the first row."""
+    (c0, floor(s)), cut into the solver's triangles (af_cloth.h): A B C and B D C where c + r is even,
+    A B D and A D C where it is odd (A = (c, r), B = (c + 1, r), C = (c, r + 1), D = (c + 1, r + 1)).
+    Above the first row: the first row."""
     nc = len(cols)
     c1 = (c0 + 1) % nc
     s = min(max(s, 0.0), float(n))
     r0 = min(int(math.floor(s)), n - 1)
     v = s - r0
-    if u + v <= 1.0:
-        w = {(c0, r0): 1.0 - u - v, (c1, r0): u, (c0, r0 + 1): v}
+    if (c0 + r0) % 2 == 0:
+        if u + v <= 1.0:
+            w = {(c0, r0): 1.0 - u - v, (c1, r0): u, (c0, r0 + 1): v}
+        else:
+            w = {(c1, r0 + 1): u + v - 1.0, (c1, r0): 1.0 - v, (c0, r0 + 1): 1.0 - u}
+    elif u >= v:
+        w = {(c0, r0): 1.0 - u, (c1, r0): u - v, (c1, r0 + 1): v}
     else:
-        w = {(c1, r0 + 1): u + v - 1.0, (c1, r0): 1.0 - v, (c0, r0 + 1): 1.0 - u}
+        w = {(c0, r0): 1.0 - v, (c0, r0 + 1): v - u, (c1, r0 + 1): u}
     out = {}
     for (c, r), x in w.items():
         if x > 1e-5:

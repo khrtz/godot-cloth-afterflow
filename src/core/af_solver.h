@@ -82,8 +82,8 @@ struct GroupSettings {
 	float compress_compliance = 1e-4f;
 	float tether_slack = 0.1f;
 	int cloth_passes = 2;
-	float hoop_stretch = 0.25f; // cloth mesh: across the rows, free up to this fraction (pleats opening)
-	float shear_range = 0.15f; // cloth mesh: diagonals free within this fraction, soft beyond
+	float hoop_stretch = 0.0f; // cloth mesh: across the rows, free up to this fraction (pleats opening)
+	float shear_range = 0.0f; // cloth mesh: diagonals free within this fraction, soft beyond
 	// inertia (fraction of the root motion that the particles simply follow)
 	// trust in the animated drape where it hangs: a segment the animation draws hanging (pointing
 	// down) loses this share of the gravity across it, as the drawing already hangs; a segment the
@@ -360,6 +360,10 @@ private:
 	std::vector<Vec3> side_mem_;
 	std::vector<int> side_step_;
 	bool remembered_side(int p, int ci, Vec3 &side) const;
+	// cloth meshes: the outer normal of the animated (reference) surface at each particle, this step
+	std::vector<Vec3> ref_normal_;
+	void update_reference_normals();
+	bool reference_side(int p, const Collider &col, Vec3 &side) const;
 	// cloth meshes: particles pinched between two shapes (opposing normals: a skirt between thigh and
 	// belly) are carried with one of them (a limb rather than the body) and not solved while pinched
 	// (D. Baraff, A. Witkin, M. Kass, "Untangling Cloth", SIGGRAPH 2003, 4.2-4.4: flypapering)
