@@ -1477,7 +1477,7 @@ TEST_CASE("cloth stage 0: the hem beyond the last particle stays out of the shap
 	CHECK(with < 0.001f);
 }
 
-TEST_CASE("cloth stage 0: a particle pinched between two shapes is carried with the limb") {
+TEST_CASE("cloth stage 0: a particle pinched between two legs stays finite and the waistband in place") {
 	Skirt s;
 	s.build(false, true);
 	// put both legs together so a hem particle between them is inside both: it follows a leg
@@ -1593,6 +1593,77 @@ TEST_CASE("cloth stage 0: a particle in a groove between two shapes is not pinch
 	groove_or_jaws(true, depth, pinched);
 	MESSAGE("jaws: pinched ", pinched);
 	CHECK(pinched);
+}
+
+TEST_CASE("cloth stage 0: a particle pinched between a still shape and a moving one goes with half of its motion") {
+	// The jaws of groove_or_jaws (the hips still, a thigh closing on a particle 5 mm inside both by 0.25 mm
+	// a frame), and from frame 20 the thigh also slides along the hips by 2 mm a frame. Pinched, the particle is put where the two shapes carry
+	// it (Baraff et al. 2003, 4.2, eq. 2: the mean of their goals), so it takes half of the thigh's motion.
+	// Carried with the thigh alone it took all of it and pulled the edge to its free neighbour with it (the
+	// course's take-off, 9.33-9.4 s: c21 r7-r9 held between the right thigh and the hips went with the
+	// thigh, the row edges c20-c21 to 1.31-1.36)
+	System sys;
+	GroupSettings gs = Skirt::settings();
+	gs.kind = GroupKind::Sheet;
+	gs.tether_slack = -1.0f;
+	gs.bend_compliance = -1.0f;
+	gs.substeps = 4;
+	const int g = sys.add_group(gs);
+	sys.add_chain(g, 2);
+	sys.add_chain(g, 2);
+	const float R = 0.1f, r = 0.01f;
+	ColliderDesc d;
+	d.shape = ColliderShape::Capsule;
+	d.radius_a = d.radius_b = R;
+	d.half_height = 0.15f;
+	d.cloth_side = ClothSide::Radial;
+	const int still = sys.add_collider(d);
+	d.cloth_side = ClothSide::Root;
+	const int moving = sys.add_collider(d);
+	sys.finalize();
+	sys.settings().gravity = Vec3();
+	const Quat along_x = Quat::from_axis_angle(Vec3(0, 0, 1), 0.5f * kPi);
+	const Quat down = Quat::from_axis_angle(Vec3(0, 0, 1), kPi);
+	for (int c = 0; c < 2; c++) {
+		const Vec3 dx(0.1f * float(c), 0, 0);
+		sys.params(c * 2).radius = sys.params(c * 2 + 1).radius = r;
+		sys.params(c * 2 + 1).stiffness = 0.0f;
+		sys.bind_position(c * 2) = Vec3(0, 0.03f, 0) + dx;
+		sys.bind_position(c * 2 + 1) = dx;
+	}
+	sys.set_bind_valid(true);
+	float slid = 0.0f, carried = 0.0f, x0 = 0.0f;
+	bool held = true;
+	for (int f = 0; f <= 40; f++) {
+		sys.root_transform() = Xform();
+		for (int c = 0; c < 2; c++) {
+			const Vec3 dx(0.1f * float(c), 0, 0);
+			sys.anim_position(c * 2) = Vec3(0, 0.03f, 0) + dx;
+			sys.anim_position(c * 2 + 1) = dx;
+		}
+		for (int b = 0; b < sys.bone_count(); b++) {
+			sys.anim_rotation(b) = down;
+		}
+		const float close = 0.00025f * float(f);
+		const float slide = 0.002f * float(std::max(0, f - 20));
+		sys.backstop_frame(g) = Xform{ along_x, Vec3(0.05f, -0.105f, 0) };
+		sys.collider_transform(still) = Xform{ along_x, Vec3(0.05f, -0.105f, 0) };
+		sys.collider_transform(moving) = Xform{ along_x, Vec3(0.05f + slide, 0.105f - close, 0) };
+		sys.advance(f == 0 ? 0.0f : 1.0f / 60.0f);
+		if (f == 20) {
+			x0 = sys.output_position(1).x;
+		}
+		if (f > 20) {
+			held = held && sys.stats().pinched == 2;
+			slid = slide;
+			carried = sys.output_position(1).x - x0;
+		}
+	}
+	const float edge = length(sys.output_position(1) - sys.output_position(0)) / 0.03f;
+	MESSAGE("the thigh slid ", slid * 1000.0f, " mm, the pinched particle went ", carried * 1000.0f, " mm; its edge to the fixed neighbour ", edge, " of its rest length");
+	CHECK(held);
+	CHECK(carried > 0.4f * slid);
+	CHECK(carried < 0.6f * slid);
 }
 
 TEST_CASE("cloth stage 0: a cloth stepped at twice the rate leaves the chains of other groups as they were") {

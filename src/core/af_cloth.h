@@ -15,11 +15,14 @@
 //   beyond; a diagonal is free within shear_range of its rest length and soft beyond; shorter than its
 //   rest length every edge is soft (compress_compliance), so the cloth folds instead of standing as a
 //   board;
-// * bending: the dihedral angle on every inner edge returns to its angle in the animated pose
-//   (R. Bridson, S. Marino, R. Fedkiw, "Simulation of clothing with folds and wrinkles", SCA 2003), as
-//   C = 2 sin((theta - theta0) / 2) scaled per hinge by sqrt(3 |e|^2 / (A1 + A2)) (Bridson 2003, 4): the
-//   same as theta - theta0 for small folds, and without the turn of its pull at theta - theta0 = pi that a
-//   constraint on the angle itself has (a fold closed flat on itself was flung through it and back);
+// * bending: every inner edge's curvature vector L = sum k_i x_i over its two triangles (M. Bergou,
+//   M. Wardetzky, D. Harmon, D. Zorin, E. Grinspun, "A Quadratic Bending Model for Inextensible
+//   Surfaces", SGP 2006; the cotangent weights k of the rest triangles) returns to the animated pose's,
+//   turned with the hinge: the vector constraint sqrt(3 / (A1 + A2)) (L(x) - R L(anim)), linear in the
+//   positions, so its pull neither grows nor turns round where a triangle collapses or a fold closes past
+//   flat (a dihedral angle's gradient grows as one over the wing's height: collapsed triangles flipped
+//   and flung the cloth at rest). For small folds its size is the dihedral angle scaled by
+//   sqrt(3 |e|^2 / (A1 + A2)) (R. Bridson, S. Marino, R. Fedkiw, SCA 2003, 4);
 // * long range attachment: each particle stays within its geodesic rest distance down the column from
 //   the fixed row (times 1 + tether_slack), an upper bound only (T. Kim, N. Chentanez, M. Mueller-Fischer,
 //   "Long Range Attachments", SCA 2012).
@@ -59,7 +62,10 @@ public:
 	};
 	struct Hinge {
 		int w1 = 0, w2 = 0, e0 = 0, e1 = 0; // wings and the shared edge e0 -> e1
-		float scale = 1.0f; // sqrt(3 |e|^2 / (A1 + A2)) of the rest triangles (set_rest)
+		// the weights of e0, e1, w1, w2 in the hinge's curvature vector L(x) = sum k_i x_i (cotangents of
+		// the rest triangles) and sqrt(3 / (A1 + A2)) of the rest triangles (set_rest)
+		float k[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		float scale = 0.0f;
 	};
 
 	// Topology of a lattice; first[c] = particle of (c, 0) in the owner's arrays.
@@ -90,7 +96,7 @@ private:
 	std::vector<Edge> edges_;
 	std::vector<float> edge_lambda_;
 	std::vector<Hinge> hinges_;
-	std::vector<float> hinge_lambda_;
+	std::vector<Vec3> hinge_lambda_;
 	std::vector<float> tether_rest_; // per lattice particle (c * rows + r)
 	struct Tether {
 		int p = 0, root = 0;

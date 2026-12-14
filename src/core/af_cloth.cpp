@@ -7,9 +7,6 @@
 
 namespace af {
 
-static constexpr float kPi = 3.14159265358979f;
-static constexpr float kTau = 6.28318530717959f;
-
 void Cloth::build(const std::vector<int> &first, int rows, bool closed) {
 	first_ = first;
 	rows_ = rows;
@@ -66,7 +63,7 @@ void Cloth::build(const std::vector<int> &first, int rows, bool closed) {
 		e++;
 	}
 	edge_lambda_.assign(edges_.size(), 0.0f);
-	hinge_lambda_.assign(hinges_.size(), 0.0f);
+	hinge_lambda_.assign(hinges_.size(), Vec3());
 	tether_rest_.assign(size_t(nc * rows_), 0.0f);
 	tethers_.clear();
 }
@@ -75,10 +72,21 @@ void Cloth::set_rest(const std::vector<Vec3> &rest) {
 	for (Edge &e : edges_) {
 		e.rest = length(rest[e.a] - rest[e.b]);
 	}
+	// the stencil of each hinge (M. Bergou, M. Wardetzky, D. Harmon, D. Zorin, E. Grinspun, "A Quadratic
+	// Bending Model for Inextensible Surfaces", SGP 2006, 2): edge x0 -> x1, wings x2 and x3,
+	// K = (c03 + c04, c01 + c02, -c01 - c03, -c02 - c04) with c_jk the cotangent of the angle between e_j and
+	// e_k (e0 = x1 - x0, e1 = x2 - x0, e2 = x3 - x0, e3 = x2 - x1, e4 = x3 - x1)
+	auto cot = [](const Vec3 &a, const Vec3 &b) { return dot(a, b) / std::max(1e-12f, length(cross(a, b))); };
 	for (Hinge &hg : hinges_) {
-		const Vec3 e = rest[hg.e1] - rest[hg.e0];
-		const float area = 0.5f * (length(cross(e, rest[hg.w1] - rest[hg.e0])) + length(cross(e, rest[hg.w2] - rest[hg.e0])));
-		hg.scale = area > 1e-12f ? std::sqrt(3.0f * length_sq(e) / area) : 1.0f;
+		const Vec3 &x0 = rest[hg.e0], &x1 = rest[hg.e1], &x2 = rest[hg.w1], &x3 = rest[hg.w2];
+		const Vec3 e0 = x1 - x0, e1 = x2 - x0, e2 = x3 - x0, e3 = x2 - x1, e4 = x3 - x1;
+		const float c01 = cot(e0, e1), c02 = cot(e0, e2), c03 = cot(-e0, e3), c04 = cot(-e0, e4);
+		hg.k[0] = c03 + c04;
+		hg.k[1] = c01 + c02;
+		hg.k[2] = -c01 - c03;
+		hg.k[3] = -c02 - c04;
+		const float area = 0.5f * (length(cross(e0, e1)) + length(cross(e0, e2)));
+		hg.scale = area > 1e-12f ? std::sqrt(3.0f / area) : 0.0f;
 	}
 	const int nc = columns();
 	for (Edge &e : edges_) {
@@ -150,7 +158,7 @@ void Cloth::set_rest(const std::vector<Vec3> &rest) {
 
 void Cloth::begin_step() {
 	std::fill(edge_lambda_.begin(), edge_lambda_.end(), 0.0f);
-	std::fill(hinge_lambda_.begin(), hinge_lambda_.end(), 0.0f);
+	std::fill(hinge_lambda_.begin(), hinge_lambda_.end(), Vec3());
 }
 
 void Cloth::solve_edges(std::vector<Vec3> &x, const std::vector<Vec3> &x_prev, const std::vector<float> &w, float h, const ClothParams &p) {
@@ -214,48 +222,81 @@ void Cloth::solve_edges(std::vector<Vec3> &x, const std::vector<Vec3> &x_prev, c
 	}
 }
 
+// A frame of a hinge x0 -> x1 with wings x2, x3: u along the edge, n the normal of the two triangles
+// (their area-weighted normals summed, square to u), v = n x u. False when the two triangles have no
+// normal between them (folded shut on each other, or both collapsed onto the edge's line).
+static bool hinge_frame(const Vec3 &x0, const Vec3 &x1, const Vec3 &x2, const Vec3 &x3, Vec3 &u, Vec3 &v, Vec3 &n) {
+	const Vec3 e = x1 - x0;
+	const float el = length(e);
+	if (el < 1e-9f) {
+		return false;
+	}
+	u = e / el;
+	Vec3 m = cross(e, x2 - x0) + cross(x3 - x0, e);
+	m = m - u * dot(m, u);
+	const float ml = length(m);
+	if (ml < 1e-6f * el * el) {
+		return false;
+	}
+	n = m / ml;
+	v = cross(n, u);
+	return true;
+}
+
 void Cloth::solve_bending(std::vector<Vec3> &x, const std::vector<Vec3> &x_prev, const std::vector<float> &w, const std::vector<Vec3> &anim, float h, const ClothParams &p) {
 	if (p.bend_compliance < 0.0f) {
 		return;
 	}
+	// isometric bending (Bergou et al. 2006) toward the animated pose's curvature: the constraint is the
+	// vector C = scale (L(x) - R L(a)), L = sum k_i x_i of the hinge's stencil, a the animated positions,
+	// R the turn of the hinge's frame from the animated pose to the current one (the curvature of the pose
+	// carried with the hinge: the skirt hangs as a cone, not flat). Its gradient scale k_i is the same
+	// wherever the particles are: a triangle squeezed onto its edge or a fold closed past flat changes
+	// neither its direction nor its size, where the gradient of a dihedral angle grows as one over the
+	// wing's height (a collapsed triangle's hinge moved its wing by centimetres per step and flipped it).
+	// For small folds |C| is the dihedral angle times sqrt(3 |e|^2 / (A1 + A2)) (Bridson et al. 2003, 4).
+	// The turn R is held fixed through the solve (the constraint is linear in x), so no angle and no
+	// normal enters the gradient
 	const float alpha = p.bend_compliance / (h * h);
 	for (size_t i = 0; i < hinges_.size(); i++) {
 		const Hinge &hg = hinges_[i];
-		float th0, th;
-		Vec3 g1, g2, g3, g4;
-		if (!dihedral_angle(anim[hg.w1], anim[hg.w2], anim[hg.e0], anim[hg.e1], th0, g1, g2, g3, g4)) {
+		const int id[4] = { hg.e0, hg.e1, hg.w1, hg.w2 };
+		Vec3 L, La, dmp;
+		float wk = 0.0f;
+		for (int j = 0; j < 4; j++) {
+			L += x[id[j]] * hg.k[j];
+			La += anim[id[j]] * hg.k[j];
+			dmp += (x[id[j]] - x_prev[id[j]]) * hg.k[j];
+			wk += w[id[j]] * hg.k[j] * hg.k[j];
+		}
+		const float s = hg.scale;
+		if (wk <= 0.0f || s <= 0.0f) {
 			continue;
 		}
-		if (!dihedral_angle(x[hg.w1], x[hg.w2], x[hg.e0], x[hg.e1], th, g1, g2, g3, g4)) {
-			continue;
+		Vec3 ua, va, na, u, v, n;
+		Vec3 target;
+		const bool framed = hinge_frame(x[hg.e0], x[hg.e1], x[hg.w1], x[hg.w2], u, v, n);
+		if (framed && hinge_frame(anim[hg.e0], anim[hg.e1], anim[hg.w1], anim[hg.w2], ua, va, na)) {
+			target = u * dot(La, ua) + v * dot(La, va) + n * dot(La, na);
 		}
-		float d = th - th0;
-		if (d > kPi) {
-			d -= kTau;
-		} else if (d < -kPi) {
-			d += kTau;
+		const Vec3 C = (L - target) * s;
+		Vec3 &lambda = hinge_lambda_[i];
+		const float kk = s * s * wk; // grad C M^-1 grad C^T, the same for the three components
+		const Vec3 rhs = -C - lambda * alpha;
+		Vec3 dl = rhs / (kk + alpha);
+		// the constraint damping (XPBD eq. 26) on the part across the surface (n) only: the part along it
+		// is the stencil's change of shape in its plane (L of a sheared or squeezed stencil), which the
+		// edges hold; damped too, it fought the hard edges and the course blew up within a frame (stretch
+		// 25-35 in every phase)
+		if (framed && alpha > 0.0f && p.damping > 0.0f) {
+			const float gamma = p.damping / h;
+			const float rn = dot(rhs, n) - gamma * s * dot(dmp, n);
+			dl += n * (rn / ((1.0f + gamma) * kk + alpha) - dot(rhs, n) / (kk + alpha));
 		}
-		// C = 2 sin(d / 2) (times the hinge's scale): its pull C dC/dtheta = 2 sin(d) goes to nothing at
-		// d = pi from both sides, so where the wrapped d jumps the pull does not turn round
-		const float C = 2.0f * std::sin(0.5f * d) * hg.scale;
-		const float dc = std::cos(0.5f * d) * hg.scale;
-		g1 = g1 * dc;
-		g2 = g2 * dc;
-		g3 = g3 * dc;
-		g4 = g4 * dc;
-		const float wsum = w[hg.w1] * length_sq(g1) + w[hg.w2] * length_sq(g2) + w[hg.e0] * length_sq(g3) + w[hg.e1] * length_sq(g4);
-		if (wsum + alpha <= 1e-12f) {
-			continue;
-		}
-		float &lambda = hinge_lambda_[i];
-		const float gamma = alpha > 0.0f ? p.damping / h : 0.0f;
-		const float damp = gamma > 0.0f ? gamma * (dot(g1, x[hg.w1] - x_prev[hg.w1]) + dot(g2, x[hg.w2] - x_prev[hg.w2]) + dot(g3, x[hg.e0] - x_prev[hg.e0]) + dot(g4, x[hg.e1] - x_prev[hg.e1])) : 0.0f;
-		const float dl = (-C - alpha * lambda - damp) / ((1.0f + gamma) * wsum + alpha);
 		lambda += dl;
-		x[hg.w1] += g1 * (w[hg.w1] * dl);
-		x[hg.w2] += g2 * (w[hg.w2] * dl);
-		x[hg.e0] += g3 * (w[hg.e0] * dl);
-		x[hg.e1] += g4 * (w[hg.e1] * dl);
+		for (int j = 0; j < 4; j++) {
+			x[id[j]] += dl * (w[id[j]] * s * hg.k[j]);
+		}
 	}
 }
 

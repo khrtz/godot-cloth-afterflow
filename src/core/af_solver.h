@@ -432,10 +432,9 @@ private:
 	void contact_plane(const ClothContact &c, bool start, Vec3 &n, Vec3 &p) const;
 	void solve_cloth_group(int gi, float h, bool last);
 	// cloth meshes: particles pinched between two shapes (opposing normals: a skirt between thigh and
-	// belly) are carried with one of them (a limb rather than the body) and not solved while pinched
-	// (D. Baraff, A. Witkin, M. Kass, "Untangling Cloth", SIGGRAPH 2003, 4.2-4.4: flypapering)
-	std::vector<int> pinch_col_;
-	std::vector<Vec3> pinch_local_;
+	// belly) are not solved while pinched; each step puts them at the mean of where the two shapes carry
+	// them (D. Baraff, A. Witkin, M. Kass, "Untangling Cloth", SIGGRAPH 2003, 4.2-4.4: flypapering)
+	std::vector<int> pinch_col_, pinch_col2_;
 	void carry_pinched();
 	void update_pinched();
 	bool initialized_ = false;

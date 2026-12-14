@@ -252,6 +252,7 @@ void System::finalize() {
 	}
 	link_rest_.assign(links_.size(), 0.0f);
 	pinch_col_.assign(n, -1);
+	pinch_col2_.assign(n, -1);
 	// the step rates of the groups (a cloth mesh may take more, shorter steps than the chains)
 	group_on_.assign(groups_.size(), 1);
 	tracks_.clear();
@@ -267,7 +268,6 @@ void System::finalize() {
 	for (Track &t : tracks_) {
 		save_track(t);
 	}
-	pinch_local_.assign(n, Vec3());
 	side_mem_.assign(cloths_.empty() ? 0 : n * colliders_.size(), Vec3());
 	side_frame_.assign(side_mem_.size(), -100);
 	contacts_.clear();
@@ -667,6 +667,10 @@ void System::apply_inertia(const Xform &c0, const Xform &c1, float h) {
 			if (w_[p] <= 0.0f && pinch_col_[p] < 0) {
 				x_[p] = anim_step_[p];
 				felt_velocity_[p] = Vec3();
+				continue;
+			}
+			if (pinch_col_[p] >= 0) {
+				felt_velocity_[p] = Vec3(); // carried by its shapes (carry_pinched), the root's motion with them
 				continue;
 			}
 			x_[p] = rc.rotate(x_[p] - c0.pos) + c0.pos + carried_t;
@@ -1304,11 +1308,18 @@ void System::carry_pinched() {
 		return;
 	}
 	for (size_t i = 0; i < x_.size(); i++) {
-		const int ci = pinch_col_[i];
-		if (ci < 0 || !particle_on(i)) {
+		const int ca = pinch_col_[i], cb = pinch_col2_[i];
+		if (ca < 0 || !particle_on(i)) {
 			continue;
 		}
-		x_[i] = colliders_[size_t(ci)].step1 * pinch_local_[i];
+		// Baraff et al. 2003, 4.2, eq. 2: the mean of the goals g_k = W_k(t1) W_k(t0)^-1 p(t0), made anew
+		// each step from where the particle is (no history); shapes moving as one carry it with them, one
+		// shape closing on a still one carries it by half its motion, so it lies between the two. (Carried
+		// with the limb alone, it took all of a raised thigh's motion and pulled its edges to the free
+		// neighbours with it)
+		const Collider &a = colliders_[size_t(ca)], &b = colliders_[size_t(cb)];
+		const Vec3 &p0 = x_prev_[i];
+		x_[i] = (a.step1 * (a.step0.inverse() * p0) + b.step1 * (b.step0.inverse() * p0)) * 0.5f;
 		w_[i] = 0.0f;
 	}
 }
@@ -1318,8 +1329,9 @@ void System::update_pinched() {
 	// pinched: inside two shapes whose normals oppose each other where the cloth's constraints put it
 	// before the last contact pass, the two closing on it with no short way out of both (the constraints
 	// could not take it out of both; a step that ends on the contacts pushes it out of the last one into
-	// the other, so the end of a step never shows it). A pinched particle is carried with the limb, kept out of the contacts and
-	// not moved by the constraints (w = 0) until the two no longer close on it inside both
+	// the other, so the end of a step never shows it). A pinched particle is carried by the two
+	// (carry_pinched), kept out of the contacts and not moved by the constraints (w = 0) until the two no
+	// longer close on it inside both
 	constexpr float kMargin = -0.002f;
 	constexpr float kHold = -0.002f;
 	constexpr float kOpposed = -0.3f; // normals at least this far apart
@@ -1407,20 +1419,14 @@ void System::update_pinched() {
 				if (a < 0) {
 					if (was) {
 						pinch_col_[p] = -1;
+						pinch_col2_[p] = -1;
 						w_[p] = params_[p].inv_mass;
 					}
 					continue;
 				}
-				// carried by the limb (the body under the cloth only when both are body)
-				int keep = cols[a];
-				if (colliders_[size_t(keep)].desc.cloth_side == ClothSide::Radial && colliders_[size_t(cols[b])].desc.cloth_side != ClothSide::Radial) {
-					keep = cols[b];
-				}
 				stats_.pinched++;
-				if (!was || pinch_col_[p] != keep) {
-					pinch_col_[p] = keep;
-					pinch_local_[p] = colliders_[size_t(keep)].step1.inverse() * x;
-				}
+				pinch_col_[p] = cols[a];
+				pinch_col2_[p] = cols[b];
 			}
 		}
 	}
