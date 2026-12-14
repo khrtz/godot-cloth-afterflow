@@ -88,6 +88,12 @@ struct GroupSettings {
 	// the most the shapes move a particle in a step beyond their own motion, as a speed (m/s); 0 = off
 	float max_push_speed = 0.0f;
 	float hoop_stretch = 0.0f; // cloth mesh: across the rows, free up to this fraction (pleats opening)
+	float cloth_damping = 0.0f; // cloth mesh: damping time (s) of its soft constraints (XPBD eq. 26, af_cloth.h)
+	// cloth mesh (Ring): how far the animated lattice below the waistband is turned to hang from it the
+	// way it hangs at rest (its axis, the waistband's normal, turned to the gravity's direction), each
+	// column about its root; 0 = as animated, carried rigidly by the pelvis (a sprint's 23 degree pitch
+	// swings a rigid hem 20-25 cm back, and the max distance holds the cloth to it), 1 = hanging
+	float hang_reference = 0.0f;
 	float shear_range = 0.0f; // cloth mesh: diagonals free within this fraction, soft beyond
 	// inertia (fraction of the root motion that the particles simply follow)
 	// trust in the animated drape where it hangs: a segment the animation draws hanging (pointing
@@ -291,6 +297,7 @@ private:
 	void fill_between(std::vector<Vec3> &pos) const; // particles between joints: on the segment
 	void substep(float s0, float s1, float h);
 	void apply_inertia(const Xform &c0, const Xform &c1, float h);
+	void hang_reference(const Group &g);
 	void predict(float h);
 	void solve_soft(float h); // shape spring, angle limit, bending, tether, backstop
 	void solve_stretch();     // chain segments: hard upper limit and the (near) rigid length

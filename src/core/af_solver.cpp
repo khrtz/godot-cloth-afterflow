@@ -539,6 +539,7 @@ void System::substep(float s0, float s1, float h) {
 					u = -u; // down the skirt, as the columns point
 				}
 				g.axis_u = u;
+				hang_reference(g);
 			} else {
 				g.axis_u = normalized(u, g.axis_u);
 			}
@@ -599,6 +600,26 @@ void System::substep(float s0, float s1, float h) {
 	last_step_root_ = c1;
 	sim_time_ += h;
 	step_count_++;
+}
+
+// The animated lattice of a cloth ring turned to hang from its waistband (hang_reference): each
+// column about its root by the turn that takes the ring's axis (down the skirt) to the gravity's
+// direction; the waistband row stays where it is animated.
+void System::hang_reference(const Group &g) {
+	const float k = clampf(g.settings.hang_reference, 0.0f, 1.0f);
+	const float gl = length(settings_.gravity);
+	if (k <= 0.0f || gl < 1e-6f) {
+		return;
+	}
+	const Quat q = slerp(Quat(), rotation_between(g.axis_u, settings_.gravity / gl), k);
+	for (int c = 0; c < g.chain_count; c++) {
+		const Chain &ch = chains_[g.first_chain + c];
+		const Vec3 root = anim_step_[ch.first_particle];
+		for (int j = 1; j < ch.count; j++) {
+			Vec3 &a = anim_step_[ch.first_particle + j];
+			a = root + q.rotate(a - root);
+		}
+	}
 }
 
 void System::apply_inertia(const Xform &c0, const Xform &c1, float h) {
@@ -2027,9 +2048,10 @@ void System::solve_cloths(float h) {
 		p.shear_compliance = gs.compress_compliance;
 		p.top_length = gs.top_length;
 		p.top_stretch = gs.top_max_stretch;
+		p.damping = gs.cloth_damping;
 		Cloth &cl = cloths_[size_t(g.cloth)];
-		cl.solve_edges(x_, w_, h, p);
-		cl.solve_bending(x_, w_, anim_step_, h, p);
+		cl.solve_edges(x_, x_prev_, w_, h, p);
+		cl.solve_bending(x_, x_prev_, w_, anim_step_, h, p);
 		cl.solve_tethers(x_, w_, p);
 	}
 }

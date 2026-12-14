@@ -40,6 +40,10 @@ struct ClothParams {
 	float shear_compliance = 1e-4f; // diagonals beyond the free range
 	float top_length = 0.0f; // m down from the fixed row where the columns may stretch by top_stretch
 	float top_stretch = 0.10f;
+	// constraint damping of the soft constraints (XPBD eq. 26), a time (s): beta = damping / compliance
+	// (proportional to the stiffness, gamma = damping / h), against the motion along each constraint
+	// since the start of the step (x - x_prev). 0 = off; hard constraints (compliance 0) get none
+	float damping = 0.0f;
 };
 
 class Cloth {
@@ -59,8 +63,9 @@ public:
 	// Rest lengths of the edges and the geodesic tether lengths from rest positions (owner's indexing).
 	void set_rest(const std::vector<Vec3> &rest);
 	void begin_step(); // clears the multipliers
-	void solve_edges(std::vector<Vec3> &x, const std::vector<float> &w, float h, const ClothParams &p);
-	void solve_bending(std::vector<Vec3> &x, const std::vector<float> &w, const std::vector<Vec3> &anim, float h, const ClothParams &p);
+	// x_prev: positions at the start of the step (for the damping)
+	void solve_edges(std::vector<Vec3> &x, const std::vector<Vec3> &x_prev, const std::vector<float> &w, float h, const ClothParams &p);
+	void solve_bending(std::vector<Vec3> &x, const std::vector<Vec3> &x_prev, const std::vector<float> &w, const std::vector<Vec3> &anim, float h, const ClothParams &p);
 	void solve_tethers(std::vector<Vec3> &x, const std::vector<float> &w, const ClothParams &p) const;
 
 	// Orthonormal frame of the surface at (c, r): +Y down the column, +Z across the surface's normal

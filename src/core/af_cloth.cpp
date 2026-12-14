@@ -148,7 +148,7 @@ void Cloth::begin_step() {
 	std::fill(hinge_lambda_.begin(), hinge_lambda_.end(), 0.0f);
 }
 
-void Cloth::solve_edges(std::vector<Vec3> &x, const std::vector<float> &w, float h, const ClothParams &p) {
+void Cloth::solve_edges(std::vector<Vec3> &x, const std::vector<Vec3> &x_prev, const std::vector<float> &w, float h, const ClothParams &p) {
 	const float inv_h2 = 1.0f / (h * h);
 	const float a_stretch = p.stretch_compliance * inv_h2;
 	const float a_compress = p.compress_compliance * inv_h2;
@@ -197,16 +197,19 @@ void Cloth::solve_edges(std::vector<Vec3> &x, const std::vector<float> &w, float
 			if ((C > 0.0f && lambda > 0.0f) || (C < 0.0f && lambda < 0.0f)) {
 				lambda = 0.0f;
 			}
-			const float dl = (-C - alpha * lambda) / (wsum + alpha);
-			lambda += dl;
 			const Vec3 n = d / len;
+			// XPBD eq. 26 with beta = damping / compliance (stiffness-proportional): gamma = damping / h
+			const float gamma = alpha > 0.0f ? p.damping / h : 0.0f;
+			const float damp = gamma > 0.0f ? gamma * dot(n, (x[e.a] - x_prev[e.a]) - (x[e.b] - x_prev[e.b])) : 0.0f;
+			const float dl = (-C - alpha * lambda - damp) / ((1.0f + gamma) * wsum + alpha);
+			lambda += dl;
 			x[e.a] += n * (w[e.a] * dl);
 			x[e.b] -= n * (w[e.b] * dl);
 		}
 	}
 }
 
-void Cloth::solve_bending(std::vector<Vec3> &x, const std::vector<float> &w, const std::vector<Vec3> &anim, float h, const ClothParams &p) {
+void Cloth::solve_bending(std::vector<Vec3> &x, const std::vector<Vec3> &x_prev, const std::vector<float> &w, const std::vector<Vec3> &anim, float h, const ClothParams &p) {
 	if (p.bend_compliance < 0.0f) {
 		return;
 	}
@@ -232,7 +235,9 @@ void Cloth::solve_bending(std::vector<Vec3> &x, const std::vector<float> &w, con
 			continue;
 		}
 		float &lambda = hinge_lambda_[i];
-		const float dl = (-C - alpha * lambda) / (wsum + alpha);
+		const float gamma = alpha > 0.0f ? p.damping / h : 0.0f;
+		const float damp = gamma > 0.0f ? gamma * (dot(g1, x[hg.w1] - x_prev[hg.w1]) + dot(g2, x[hg.w2] - x_prev[hg.w2]) + dot(g3, x[hg.e0] - x_prev[hg.e0]) + dot(g4, x[hg.e1] - x_prev[hg.e1])) : 0.0f;
+		const float dl = (-C - alpha * lambda - damp) / ((1.0f + gamma) * wsum + alpha);
 		lambda += dl;
 		x[hg.w1] += g1 * (w[hg.w1] * dl);
 		x[hg.w2] += g2 * (w[hg.w2] * dl);

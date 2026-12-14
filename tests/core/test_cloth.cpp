@@ -596,7 +596,8 @@ static float walk_weight(float t) {
 	w += 0.4f * smooth(4.0f, 4.05f, t) * (1.0f - smooth(4.25f, 4.35f, t));
 	return w;
 }
-static float heading(float t) { return kPi * smooth(4.0f, 4.3f, t); }
+constexpr float kTeleportT = 13.2f, kCutT = 14.2f;
+static float heading(float t) { return kPi * smooth(4.0f, 4.3f, t) + (t >= kCutT ? 0.5f * kPi : 0.0f); }
 static const char *label(float t) {
 	if (t < 1.5f) {
 		return "idle";
@@ -662,7 +663,7 @@ struct Course {
 			phase.push_back(ph);
 			const float t = (float(i) + 0.5f) * dt;
 			const float v = speed(t);
-			const float y = heading(t);
+			const float y = kPi * smooth(4.0f, 4.3f, t);
 			px += std::sin(y) * v * dt;
 			pz += std::cos(y) * v * dt;
 			ph += (1.0f / walk_len + (1.0f / run_len - 1.0f / walk_len) * run_weight(t)) * dt;
@@ -678,6 +679,12 @@ struct Course {
 		if (t >= kJumpT0 && t < kJumpT0 + kJumpAir) {
 			const float u = t - kJumpT0;
 			p.y = 9.8f * kJumpAir * 0.5f * u - 4.9f * u * u;
+		}
+		if (t >= kTeleportT) {
+			p.x += 6.0f;
+		}
+		if (t >= kCutT) {
+			p.z += 3.0f;
 		}
 		return { Quat::from_axis_angle(Vec3(0, 1, 0), heading(t)), p };
 	}
@@ -742,6 +749,9 @@ struct CourseSkirt {
 		using namespace figuredata;
 		sys.clear();
 		sys.settings().teleport_mode = TeleportMode::Keep;
+		if (std::getenv("AF_NOEXTRA")) {
+			sys.settings().extrapolate = false; // exploring only
+		}
 		GroupSettings gs;
 		gs.kind = GroupKind::Ring;
 		gs.cloth_mesh = true;
@@ -750,7 +760,7 @@ struct CourseSkirt {
 		gs.collision_mask = 1;
 		gs.stretch_compliance = 0.0f;
 		gs.compress_compliance = 1e-4f;
-		gs.tether_slack = 0.05f;
+		gs.tether_slack = std::getenv("AF_LRA") ? float(std::atof(std::getenv("AF_LRA"))) : 0.05f;
 		gs.bend_compliance = 0.1f;
 		gs.gravity_falloff = 0.5f;
 		gs.follow_move = follow;
@@ -760,6 +770,8 @@ struct CourseSkirt {
 		gs.max_particle_speed = 6.0f;
 		gs.substeps = 2;
 		gs.max_push_speed = std::getenv("AF_PUSHV") ? float(std::atof(std::getenv("AF_PUSHV"))) : 0.0f;
+		gs.cloth_damping = std::getenv("AF_DAMP") ? float(std::atof(std::getenv("AF_DAMP"))) : 0.0f;
+		gs.hang_reference = std::getenv("AF_HANG") ? float(std::atof(std::getenv("AF_HANG"))) : 0.0f;
 		gs.backstop_enabled = true;
 		group = sys.add_group(gs);
 		rest.clear();
@@ -774,8 +786,9 @@ struct CourseSkirt {
 			ColliderDesc d;
 			d.shape = v.sphere ? ColliderShape::Sphere : ColliderShape::Capsule;
 			d.cloth_side = v.radial ? ClothSide::Radial : ClothSide::Root;
-			d.radius_a = v.ra;
-			d.radius_b = v.rb;
+			const float grow = std::getenv("AF_GROW") ? float(std::atof(std::getenv("AF_GROW"))) : 0.0f; // exploring only
+			d.radius_a = v.ra + grow;
+			d.radius_b = v.rb + grow;
 			d.half_height = 0.5f * length(v3(v.b) - v3(v.a));
 			d.layer = 1;
 			col_of.push_back(sys.add_collider(d));
@@ -946,7 +959,7 @@ struct CourseSkirt {
 	}
 	// the front-centre hem (columns 23, 0, 1, the last row) in the frame of the waistband (out/cover.py):
 	// centre of the animated row 0, forward to column 0 square to the world's up; (side, up, forward)
-	void front_hem(Vec3 out[3]) const {
+	void front_hem(Vec3 out[3], bool animated = false) const {
 		Vec3 c;
 		for (int k = 0; k < cols; k++) {
 			c += const_cast<System &>(sys).anim_position(k * rows);
@@ -959,7 +972,8 @@ struct CourseSkirt {
 		const Vec3 sd = cross(up, fw);
 		const int ks[3] = { cols - 1, 0, 1 };
 		for (int m = 0; m < 3; m++) {
-			const Vec3 d = sys.output_position(ks[m] * rows + rows - 1) - c;
+			const int i = ks[m] * rows + rows - 1;
+			const Vec3 d = (animated ? const_cast<System &>(sys).anim_position(i) : sys.output_position(i)) - c;
 			out[m] = Vec3(dot(d, sd), dot(d, up), dot(d, fw));
 		}
 	}
@@ -968,7 +982,44 @@ struct CourseSkirt {
 struct PhaseStats {
 	std::vector<float> stretch;
 	float depth = -1.0f, back = 0.0f, ahead = 1e9f;
+	std::vector<float> speed, anim_speed; // idle windows: mean speed of the skirt's particles (figure frame)
 };
+
+// Energy above `cutoff` Hz of a sampled signal, linear trend removed, Hann window (scripts/run_bench.py
+// high_band_energy).
+static double high_band_energy(const std::vector<float> &v, double fps, double cutoff = 8.0) {
+	const size_t n = v.size();
+	if (n < 8) {
+		return 0.0;
+	}
+	double tm = (n - 1) / 2.0, vm = 0.0, num = 0.0, den = 0.0;
+	for (float x : v) {
+		vm += x;
+	}
+	vm /= double(n);
+	for (size_t i = 0; i < n; i++) {
+		num += (i - tm) * (v[i] - vm);
+		den += (i - tm) * (i - tm);
+	}
+	const double slope = num / std::max(1e-12, den);
+	std::vector<double> x(n);
+	for (size_t i = 0; i < n; i++) {
+		x[i] = (v[i] - vm - slope * (i - tm)) * (0.5 - 0.5 * std::cos(2.0 * 3.14159265358979 * double(i) / double(n - 1)));
+	}
+	double e = 0.0;
+	for (size_t k = 1; k <= n / 2; k++) {
+		if (double(k) * fps / double(n) < cutoff) {
+			continue;
+		}
+		double re = 0.0, im = 0.0;
+		for (size_t i = 0; i < n; i++) {
+			re += x[i] * std::cos(2.0 * 3.14159265358979 * double(k * i) / double(n));
+			im += x[i] * std::sin(2.0 * 3.14159265358979 * double(k * i) / double(n));
+		}
+		e += re * re + im * im;
+	}
+	return e;
+}
 
 // Runs the course to `until` s; per phase (course::label) the stretch, the depth in the shapes and the
 // cover of the front: how far the front-centre hem fell back from where it hangs standing (1.0-1.5 s;
@@ -979,19 +1030,49 @@ static std::map<std::string, PhaseStats> run_course(CourseSkirt &s, float until)
 	const float dt = 1.0f / 60.0f;
 	const int n = int(until * 60.0f);
 	Vec3 stand[3];
-	int stand_n = 0;
+	int stand_n = 0, last_win = 0;
+	std::vector<Vec3> last_pos, last_anim;
 	const bool trace = std::getenv("AF_TEST_VERBOSE") != nullptr;
 	for (int f = 0; f <= n; f++) {
 		const float t = f * dt;
 		s.input(crs.figure(t), blend_pose(crs.pose(t)));
 		s.sys.advance(f == 0 ? 0.0f : dt);
-		Vec3 h[3];
+		Vec3 h[3], ha[3];
 		s.front_hem(h);
+		s.front_hem(ha, true);
 		if (t >= 1.0f && t <= 1.5f) {
 			for (int m = 0; m < 3; m++) {
 				stand[m] = (stand[m] * float(stand_n) + h[m]) / float(stand_n + 1);
 			}
 			stand_n++;
+		}
+		// the idle windows of scripts/run_bench.py (after the teleport and after the cut)
+		const int win = (t >= 13.4f - 1e-4f && t <= 14.1f + 1e-4f) ? 1 : ((t >= 14.35f - 1e-4f && t <= 15.1f + 1e-4f) ? 2 : 0);
+		{
+			const Xform inv = crs.figure(t).inverse();
+			std::vector<Vec3> now(size_t(s.sys.particle_count())), anim(now.size());
+			for (int i = 0; i < s.sys.particle_count(); i++) {
+				now[size_t(i)] = inv * s.sys.output_position(i);
+				anim[size_t(i)] = inv * s.sys.anim_position(i);
+			}
+			if (win != 0 && win == last_win) {
+				float sp = 0.0f, sa = 0.0f;
+				for (size_t i = 0; i < now.size(); i++) {
+					sp += length(now[i] - last_pos[i]) / dt;
+					sa += length(anim[i] - last_anim[i]) / dt;
+				}
+				PhaseStats &w = res[win == 1 ? "idle window 1" : "idle window 2"];
+				if (std::getenv("AF_JIT_DUMP")) {
+					for (size_t i = 0; i < now.size(); i++) {
+						std::printf("J %d %zu %.6f\n", win, i, length(now[i] - last_pos[i]) / dt);
+					}
+				}
+				w.speed.push_back(sp / float(now.size()));
+				w.anim_speed.push_back(sa / float(now.size()));
+			}
+			last_win = win;
+			last_pos = now;
+			last_anim = anim;
 		}
 		PhaseStats &ps = res[course::label(t)];
 		ps.stretch.push_back(s.stretch());
@@ -1008,8 +1089,8 @@ static std::map<std::string, PhaseStats> run_course(CourseSkirt &s, float until)
 		}
 		if (trace && t >= (std::getenv("AF_T0") ? float(std::atof(std::getenv("AF_T0"))) : 0.0f) &&
 				t <= (std::getenv("AF_T1") ? float(std::atof(std::getenv("AF_T1"))) : 99.0f)) {
-			std::printf("t %.3f %-6s stretch %.2f (c%d r%d - c%d r%d) depth %5.1f mm (c%d r%d %s) hem fwd %5.1f cm pinched %d\n", t, course::label(t), s.stretch(), s.stretch_a / s.rows, s.stretch_a % s.rows, s.stretch_b / s.rows, s.stretch_b % s.rows, d * 1000.0f,
-					s.depth_at / s.rows, s.depth_at % s.rows, figuredata::kSkirtVolumes[s.depth_col].name, h[1].z * 100.0f, s.sys.stats().pinched);
+			std::printf("t %.3f %-6s stretch %.2f (c%d r%d - c%d r%d) depth %5.1f mm (c%d r%d %s) hem fwd %5.1f %5.1f %5.1f (stand %5.1f ref %5.1f) cm pinched %d\n", t, course::label(t), s.stretch(), s.stretch_a / s.rows, s.stretch_a % s.rows, s.stretch_b / s.rows, s.stretch_b % s.rows, d * 1000.0f,
+					s.depth_at / s.rows, s.depth_at % s.rows, figuredata::kSkirtVolumes[s.depth_col].name, h[0].z * 100.0f, h[1].z * 100.0f, h[2].z * 100.0f, stand[1].z * 100.0f, ha[1].z * 100.0f, s.sys.stats().pinched);
 		}
 	}
 	return res;
@@ -1017,8 +1098,20 @@ static std::map<std::string, PhaseStats> run_course(CourseSkirt &s, float until)
 
 TEST_CASE("cloth stage 3: the course's run, stop and jump on the measuring figure" * doctest::may_fail()) {
 	CourseSkirt s;
+	if (std::getenv("AF_MAXD")) {
+		s.max_distance = float(std::atof(std::getenv("AF_MAXD")));
+	}
 	s.build();
-	const auto res = run_course(s, 11.4f);
+	const auto res = run_course(s, 15.2f);
+	{
+		double e = 0.0, ea = 0.0;
+		for (const char *w : { "idle window 1", "idle window 2" }) {
+			e += high_band_energy(res.at(w).speed, 60.0);
+			ea += high_band_energy(res.at(w).anim_speed, 60.0);
+		}
+		MESSAGE("idle jitter of the skirt (>8 Hz energy over the animation's): ", e / std::max(1e-30, ea));
+		CHECK(e / std::max(1e-30, ea) <= 1.05); // scripts/run_bench.py idle_jitter_ratio
+	}
 	for (const char *ph : { "walk", "turn", "run", "stop", "jump" }) {
 		const PhaseStats &p = res.at(ph);
 		MESSAGE(std::string(ph), ": stretch p99 ", p99(p.stretch), " depth ", p.depth * 1000.0f, " mm, front hem back ", p.back * 100.0f, " cm, ahead of the waist ", p.ahead * 100.0f, " cm");
