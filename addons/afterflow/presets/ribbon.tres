@@ -1,0 +1,35 @@
+[gd_resource type="AFGroup" format=3]
+
+[sub_resource type="Curve" id="Curve_7pbps"]
+_data = [Vector2(0, 1), 0.0, -0.6999999, 1, 1, Vector2(1, 0.3), -0.6999999, 0.0, 1, 1]
+point_count = 2
+
+[sub_resource type="Curve" id="Curve_pn86g"]
+_data = [Vector2(0, 0.2), 0.0, 0.8000001, 1, 1, Vector2(1, 1), 0.8000001, 0.0, 1, 1]
+point_count = 2
+
+[sub_resource type="AFProfile" id="AFProfile_wkv0j"]
+stiffness = 1.8
+stiffness_curve = SubResource("Curve_7pbps")
+drag = 1.2
+radius = 0.012
+angle_limit_degrees = 120.0
+tether = 0.4
+tether_curve = SubResource("Curve_pn86g")
+wind_scale = 1.6
+max_stretch = 0.03
+gravity_falloff = 0.5
+follow_move = 0.45
+follow_rotate = 0.45
+max_move_speed = 2.5
+max_rotate_speed_degrees = 240.0
+max_particle_speed = 6.0
+
+[resource]
+group_name = "ribbon"
+root_pattern = "^ribbon_\\w+_1$"
+member_pattern = "^ribbon_\\w+_\\d+$"
+kind = 1
+collision_mask = 7
+profile = SubResource("AFProfile_wkv0j")
+resource_name = "ribbon"

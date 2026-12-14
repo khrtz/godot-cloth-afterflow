@@ -1,0 +1,33 @@
+[gd_resource type="AFGroup" format=3]
+
+[sub_resource type="Curve" id="Curve_lhnpl"]
+_data = [Vector2(0, 1), 0.0, -0.55, 1, 1, Vector2(1, 0.45), -0.55, 0.0, 1, 1]
+point_count = 2
+
+[sub_resource type="Curve" id="Curve_cxfe2"]
+_data = [Vector2(0, 0.2), 0.0, 0.8000001, 1, 1, Vector2(1, 1), 0.8000001, 0.0, 1, 1]
+point_count = 2
+
+[sub_resource type="AFProfile" id="AFProfile_hlpan"]
+stiffness = 5.0
+stiffness_curve = SubResource("Curve_lhnpl")
+drag = 2.5
+radius = 0.022
+angle_limit_degrees = 80.0
+tether = 0.3
+tether_curve = SubResource("Curve_cxfe2")
+friction = 0.2
+max_stretch = 0.03
+gravity_falloff = 0.9
+max_move_speed = 2.5
+max_rotate_speed_degrees = 240.0
+max_particle_speed = 6.0
+
+[resource]
+group_name = "hair"
+root_pattern = "^hair_c\\d+_1$"
+member_pattern = "^hair_c\\d+_\\d+$"
+kind = 1
+collision_mask = 6
+profile = SubResource("AFProfile_hlpan")
+resource_name = "hair_long"

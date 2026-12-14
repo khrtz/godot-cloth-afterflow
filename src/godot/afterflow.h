@@ -29,6 +29,7 @@ protected:
 
 public:
 	Afterflow();
+	~Afterflow();
 
 	void _process_modification_with_delta(double p_delta) override;
 	void _skeleton_changed(Skeleton3D *p_old, Skeleton3D *p_new) override;
@@ -66,6 +67,21 @@ public:
 	float get_wind_frequency() const { return wind_frequency; }
 	void set_use_wind_nodes(bool p_v) { use_wind_nodes = p_v; }
 	bool get_use_wind_nodes() const { return use_wind_nodes; }
+	void set_use_server(bool p_v);
+	bool get_use_server() const { return use_server; }
+	void set_lod_distance(float p_v) { lod_distance = p_v; }
+	float get_lod_distance() const { return lod_distance; }
+	void set_sleep_distance(float p_v) { sleep_distance = p_v; }
+	float get_sleep_distance() const { return sleep_distance; }
+	void set_sleep_off_screen(bool p_v) { sleep_off_screen = p_v; }
+	bool get_sleep_off_screen() const { return sleep_off_screen; }
+	void set_visibility_radius(float p_v) { visibility_radius = p_v; }
+	float get_visibility_radius() const { return visibility_radius; }
+	bool is_sleeping() const { return sleeping_; }
+
+	// AfterflowServer: main thread, then any thread
+	bool _batch_prepare(double p_delta);
+	void _batch_solve();
 
 	// methods
 	void reset();
@@ -91,6 +107,10 @@ private:
 		int core_group = -1;
 		int backstop_bone = -1;
 		std::vector<int> chains; // indices into chains_
+		// leg sync: bones, their rest pose relative to the anchor (parent of the first chain root)
+		std::vector<int> sync_bones;
+		std::vector<Transform3D> sync_rest_rel; // anchor_rest^-1 * bone_rest
+		int sync_anchor = -1;
 		// preset transition
 		Ref<AFProfile> target;
 		std::vector<af::ParticleParams> from_params;
@@ -104,6 +124,7 @@ private:
 		int map = 0; // GroupMap index
 		int core_chain = -1;
 		float end_length = 0.1f;
+		std::vector<float> sync_w; // per joint (bones + tip) and sync bone: [joint * nsync + k]
 	};
 
 	void _ensure_built();
@@ -111,6 +132,7 @@ private:
 	void _sample_profile(const GroupMap &p_map, const Ref<AFProfile> &p_profile, std::vector<af::ParticleParams> &r_params, af::GroupSettings &r_settings) const;
 	void _apply_profile(GroupMap &p_map);
 	void _update_blend(GroupMap &p_map, float p_delta);
+	void _build_sync(Skeleton3D *p_sk, GroupMap &p_map);
 	void _read_inputs(Skeleton3D *p_sk);
 	void _write_outputs(Skeleton3D *p_sk);
 	af::Xform _root_world(Skeleton3D *p_sk) const;
@@ -131,8 +153,16 @@ private:
 	float wind_turbulence = 0.0f;
 	float wind_frequency = 0.6f;
 	bool use_wind_nodes = true;
+	bool use_server = true;
+	float lod_distance = 0.0f; // beyond it (m from the camera) half the internal step rate; 0 = off
+	float sleep_distance = 0.0f; // beyond it no solving, the animation shows; 0 = off
+	bool sleep_off_screen = false; // no solving while the skeleton is outside the camera's view
+	float visibility_radius = 1.5f; // m around the skeleton for the view test
 
 	af::System sys_;
+	bool sleeping_ = false;
+	bool registered_ = false;
+	double pending_delta_ = 0.0;
 	std::vector<GroupMap> maps_;
 	std::vector<ChainMap> chains_;
 	std::vector<int> collider_bones_;

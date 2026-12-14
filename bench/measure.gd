@@ -191,6 +191,10 @@ func _finish() -> void:
 		"usec_p95": Probe.percentile(tail, 0.95)}
 	if rig_name == "afterflow":
 		rep["stats"] = figs[0].skeleton.get_node("Afterflow").get_stats()
+		if Engine.has_singleton("AfterflowServer"):
+			var srv = Engine.get_singleton("AfterflowServer")
+			rep["server"] = {"enabled": srv.enabled, "threaded": srv.threaded, "last_batch": srv.get_last_batch_size(),
+				"last_batch_usec": srv.get_last_batch_usec(), "last_prepare_usec": srv.get_last_prepare_usec()}
 	rep["rig"] = rig_name
 	rep["fps"] = Engine.get_frames_per_second()
 	print("REPORT ", JSON.stringify(rep))

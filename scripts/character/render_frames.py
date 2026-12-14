@@ -73,6 +73,8 @@ def parse_args():
     p.add_argument("--test-pose", choices=["rest", "run"])
     p.add_argument("--name", help="output file name for a single frame (test pose / still)")
     p.add_argument("--no-labels", action="store_true")
+    p.add_argument("--index-offset", type=int, default=0, help="added to the frame_NNNNN numbers (rendering in parts)")
+    p.add_argument("--skip-existing", action="store_true", help="leave frames already on disk")
     return p.parse_args(argv)
 
 
@@ -614,6 +616,9 @@ def main():
         frames = frames[::max(1, args.step)]
     times = []
     for i, q in enumerate(frames):
+        if args.skip_existing and args.still is None and os.path.exists(
+                os.path.join(args.out, f"frame_{i + args.index_offset:05d}.png")):
+            continue
         for key, arm, x in insts:
             mats = q["poses"].get(key)
             if mats is None:
@@ -625,7 +630,7 @@ def main():
         if args.still is not None:
             fn = args.name or f"still_{q['t']:.2f}.png"
         else:
-            fn = f"frame_{i:05d}.png"
+            fn = f"frame_{i + args.index_offset:05d}.png"
         sc.render.filepath = os.path.join(args.out, fn)
         t0 = time.time()
         bpy.ops.render.render(write_still=True)

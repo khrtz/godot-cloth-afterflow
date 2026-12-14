@@ -1,0 +1,36 @@
+[gd_resource type="AFGroup" format=3]
+
+[sub_resource type="Curve" id="Curve_vswfu"]
+_data = [Vector2(0, 1), 0.0, -0.5, 1, 1, Vector2(1, 0.5), -0.5, 0.0, 1, 1]
+point_count = 2
+
+[sub_resource type="Curve" id="Curve_2xhb5"]
+_data = [Vector2(0, 0.3), 0.0, 0.6999999, 1, 1, Vector2(1, 1), 0.6999999, 0.0, 1, 1]
+point_count = 2
+
+[sub_resource type="AFProfile" id="AFProfile_qafxw"]
+stiffness = 6.0
+stiffness_curve = SubResource("Curve_vswfu")
+drag = 3.0
+angle_limit_degrees = 75.0
+tether = 0.25
+tether_curve = SubResource("Curve_2xhb5")
+backstop = 0.03
+max_stretch = 0.03
+link_max_stretch = 0.12
+link_max_compress = 0.7
+gravity_falloff = 0.9
+follow_move = 0.7
+follow_rotate = 0.7
+max_move_speed = 2.5
+max_rotate_speed_degrees = 240.0
+max_particle_speed = 6.0
+
+[resource]
+group_name = "skirt"
+root_pattern = "^skirt_c\\d+_1$"
+member_pattern = "^skirt_c\\d+_\\d+$"
+kind = 2
+collision_mask = 1
+profile = SubResource("AFProfile_qafxw")
+resource_name = "skirt_pleated"

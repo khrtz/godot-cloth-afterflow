@@ -544,9 +544,13 @@ void System::solve_constraints(float h) {
 					const Vec3 dir = seg / len;
 					const Vec3 want = normalized(anim_off);
 					const float c = clampf(dot(dir, want), -1.0f, 1.0f);
-					if (c < cos_limit_[p]) {
+					// a segment the pose lifts (gravity_falloff) may hang further from it
+					const float lifted = 1.0f - shape_scale_[p];
+					const float limit = lifted > 1e-3f ? std::min(kPi, pp.angle_limit + lifted * 0.5f * kPi) : pp.angle_limit;
+					const float cos_limit = lifted > 1e-3f ? std::cos(limit) : cos_limit_[p];
+					if (c < cos_limit) {
 						const float ang = std::acos(c);
-						const Quat back = Quat::from_axis_angle(normalized(cross(dir, want), any_perpendicular(dir)), ang - pp.angle_limit);
+						const Quat back = Quat::from_axis_angle(normalized(cross(dir, want), any_perpendicular(dir)), ang - limit);
 						x_[p] = x_[pa] + back.rotate(dir) * len;
 					}
 				}
@@ -594,14 +598,18 @@ void System::solve_constraints(float h) {
 			if (w_[p] <= 0.0f) {
 				continue;
 			}
+			// a part the pose lifts (gravity_falloff) is let fall: further from its animated place,
+			// and onto the body (the colliders keep it out) without the backstop
+			const float scale = shape_scale_[p];
 			if (pp.tether > 0.0f) {
+				const float tether = pp.tether / std::max(scale, 0.25f);
 				const Vec3 d = x_[p] - anim_step_[p];
 				const float len = length(d);
-				if (len > pp.tether) {
-					x_[p] = anim_step_[p] + d * (pp.tether / len);
+				if (len > tether) {
+					x_[p] = anim_step_[p] + d * (tether / len);
 				}
 			}
-			if (g.settings.backstop_enabled && pp.backstop >= 0.0f) {
+			if (g.settings.backstop_enabled && pp.backstop >= 0.0f && scale >= 0.6f) {
 				const Vec3 r = anim_step_[p] - bo;
 				const Vec3 radial = r - bu * dot(r, bu);
 				const float rl = length(radial);
@@ -935,41 +943,44 @@ void System::collide_point(int p, const Collider &col, bool record) {
 // outward (optional, unit): the side the edge belongs on, for the links of a skirt or a cape. A link
 // that a leg went through is pushed out on that side (around the front of the leg), not along the
 // shortest way, which would leave the leg between the two chains.
-void System::collide_edge(int a, int b, const Collider &col, const Vec3 *outward) {
+// The cheap tests of an edge against a round shape: false when it cannot touch it.
+bool System::edge_may_touch(int a, int b, const Collider &col) const {
 	const ColliderDesc &d = col.desc;
 	if (d.shape != ColliderShape::Capsule && d.shape != ColliderShape::Sphere) {
-		return;
+		return false;
 	}
 	AF_COUNT(2);
 	const Vec3 &xa = x_[a];
 	const Vec3 &xb = x_[b];
 	if (std::max(xa.x, xb.x) < col.lo.x || std::max(xa.y, xb.y) < col.lo.y || std::max(xa.z, xb.z) < col.lo.z ||
 			std::min(xa.x, xb.x) > col.hi.x || std::min(xa.y, xb.y) > col.hi.y || std::min(xa.z, xb.z) > col.hi.z) {
-		return;
+		return false;
 	}
 	const float rb = col.rb;
-	const Vec3 &ca = col.a1;
-	const Vec3 &cb = col.b1;
+	const float l2 = length_sq(xb - xa);
 	{
 		// an edge too short to let the shape through: with both ends outside (radius R + r), its middle
 		// stays outside the shape itself (radius R) when (R + r)^2 - (L / 2)^2 >= R^2
-		const float R = std::min(col.desc.radius_a, rb);
+		const float R = std::min(d.radius_a, rb);
 		const float r = std::min(params_[a].radius, params_[b].radius);
-		if (4.0f * (2.0f * R * r + r * r) >= length_sq(xb - xa)) {
-			return;
+		if (4.0f * (2.0f * R * r + r * r) >= l2) {
+			return false;
 		}
 	}
-	{
-		// bounding sphere of the edge against the axis: most edges stop here
-		const Vec3 mid = (xa + xb) * 0.5f;
-		const float half = 0.5f * length(xb - xa);
-		const float tm = closest_t_on_segment(ca, cb, mid);
-		const float reach = half + std::max(col.desc.radius_a, rb) + std::max(params_[a].radius, params_[b].radius);
-		AF_COUNT(3);
-		if (length_sq(mid - lerp(ca, cb, tm)) > reach * reach) {
-			return;
-		}
-	}
+	// bounding sphere of the edge against the axis: most edges stop here
+	const Vec3 mid = (xa + xb) * 0.5f;
+	const float half = 0.5f * std::sqrt(l2);
+	const float tm = closest_t_on_segment(col.a1, col.b1, mid);
+	const float reach = half + std::max(d.radius_a, rb) + std::max(params_[a].radius, params_[b].radius);
+	AF_COUNT(3);
+	return length_sq(mid - lerp(col.a1, col.b1, tm)) <= reach * reach;
+}
+
+void System::collide_edge(int a, int b, const Collider &col, const Vec3 *outward) {
+	const ColliderDesc &d = col.desc;
+	const float rb = col.rb;
+	const Vec3 &ca = col.a1;
+	const Vec3 &cb = col.b1;
 	AF_COUNT(4);
 	stats_.edge_tests++;
 	float s, t;
@@ -1083,7 +1094,9 @@ void System::collide_group(int gi, bool points_only, bool record) {
 			const Chain &c = chains_[ci];
 			if (!points_only && gs.edge_collision) {
 				for (int j = 1; j < c.count; j++) {
-					collide_edge(c.first_particle + j - 1, c.first_particle + j, col);
+					if (edge_may_touch(c.first_particle + j - 1, c.first_particle + j, col)) {
+						collide_edge(c.first_particle + j - 1, c.first_particle + j, col);
+					}
 				}
 			}
 			for (int j = 1; j < c.count; j++) {
@@ -1099,18 +1112,23 @@ void System::collide_group(int gi, bool points_only, bool record) {
 				if (col.bounded && !overlaps(link_lo_[li], link_hi_[li], col.lo, col.hi)) {
 					continue;
 				}
+				if (!edge_may_touch(l.a, l.b, col)) {
+					continue;
+				}
 				if (gs.kind != GroupKind::Chains && col.desc.shape == ColliderShape::Capsule) {
-					// the side of the cloth the shape belongs on: a leg whose axis is nearer the group's
-					// axis than the animated link is inside the skirt, and the link goes round it on
-					// the outside; one further out is outside the skirt, and the link stays inside it
-					const Vec3 m = (anim_step_[l.a] + anim_step_[l.b]) * 0.5f - g.axis_o;
-					const Vec3 radial = m - g.axis_u * dot(m, g.axis_u);
-					const float rl = length(radial);
-					if (rl > 1e-5f) {
-						const Vec3 xm = (x_[l.a] + x_[l.b]) * 0.5f;
-						const Vec3 q = lerp(col.a1, col.b1, closest_t_on_segment(col.a1, col.b1, xm)) - g.axis_o;
-						const float rq = length(q - g.axis_u * dot(q, g.axis_u));
-						const Vec3 out = radial * ((rq < rl ? 1.0f : -1.0f) / rl);
+					// the cloth hangs from its roots: a limb in its way is wrapped on the side that
+					// faces the roots (a thigh inside the skirt on its outer side, a thigh lifted
+					// through the front on its top, a leg kicked back past the hem on its front), never
+					// left between two neighbouring chains
+					const Vec3 roots = (anim_step_[chains_[particle_chain_[l.a]].first_particle] +
+										 anim_step_[chains_[particle_chain_[l.b]].first_particle]) * 0.5f;
+					const Vec3 xm = (x_[l.a] + x_[l.b]) * 0.5f;
+					const Vec3 q = lerp(col.a1, col.b1, closest_t_on_segment(col.a1, col.b1, xm));
+					const Vec3 axis = normalized(col.b1 - col.a1, Vec3(0, 1, 0));
+					Vec3 side = roots - q;
+					side = side - axis * dot(side, axis);
+					if (length_sq(side) > 1e-10f) {
+						const Vec3 out = normalized(side);
 						collide_edge(l.a, l.b, col, &out);
 						continue;
 					}

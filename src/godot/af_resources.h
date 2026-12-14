@@ -111,6 +111,12 @@ public:
 	bool order_by_angle = true; // sort chains around their centre (else by bone name)
 	float end_length = 0.0f; // tip beyond the last bone (m); 0 = the length of the previous bone
 	String backstop_bone; // bone whose +Y axis is the backstop axis (empty = parent of the first root)
+	// leg sync (KawaiiPhysics' SyncBone): the animated pose the chains return to follows these bones
+	// (thighs) by sync_strength, most at the tips of the chains nearest to them; only the targets move,
+	// the mesh stays weighted to the chain bones alone
+	PackedStringArray sync_bones;
+	float sync_strength = 0.0f;
+	float sync_spread_degrees = 110.0f; // chains further round the group's centre from a bone are not moved
 	bool link_diagonal = true;
 	bool edge_collision = true;
 	bool self_collision = false;
@@ -140,6 +146,12 @@ public:
 	float get_end_length() const { return end_length; }
 	void set_backstop_bone(const String &p_v) { backstop_bone = p_v; bump(); }
 	String get_backstop_bone() const { return backstop_bone; }
+	void set_sync_bones(const PackedStringArray &p_v) { sync_bones = p_v; bump(); }
+	PackedStringArray get_sync_bones() const { return sync_bones; }
+	void set_sync_strength(float p_v) { sync_strength = p_v; emit_changed(); }
+	float get_sync_strength() const { return sync_strength; }
+	void set_sync_spread_degrees(float p_v) { sync_spread_degrees = p_v; bump(); }
+	float get_sync_spread_degrees() const { return sync_spread_degrees; }
 	void set_link_diagonal(bool p_v) { link_diagonal = p_v; bump(); }
 	bool get_link_diagonal() const { return link_diagonal; }
 	void set_edge_collision(bool p_v) { edge_collision = p_v; emit_changed(); }

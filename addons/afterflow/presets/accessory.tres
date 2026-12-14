@@ -1,0 +1,23 @@
+[gd_resource type="AFGroup" format=3]
+
+[sub_resource type="AFProfile" id="AFProfile_sd7d2"]
+stiffness = 4.0
+drag = 2.0
+radius = 0.01
+angle_limit_degrees = 60.0
+tether = 0.05
+wind_scale = 0.5
+max_stretch = 0.03
+max_move_speed = 2.5
+max_rotate_speed_degrees = 240.0
+max_particle_speed = 6.0
+
+[resource]
+group_name = "accessory"
+root_pattern = "^acc_\\w+_1$"
+member_pattern = "^acc_\\w+_\\d+$"
+kind = 1
+edge_collision = false
+collision_mask = 7
+profile = SubResource("AFProfile_sd7d2")
+resource_name = "accessory"

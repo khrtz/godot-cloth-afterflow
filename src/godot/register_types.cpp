@@ -1,4 +1,5 @@
 #include "afterflow.h"
+#include "afterflow_server.h"
 #include "af_resources.h"
 #include "af_wind.h"
 
@@ -19,10 +20,15 @@ static void initialize_afterflow(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(AFPreset);
 	GDREGISTER_CLASS(AFWind);
 	GDREGISTER_CLASS(Afterflow);
+	GDREGISTER_CLASS(AfterflowServer);
+	AfterflowServer::create_singleton();
 }
 
 static void uninitialize_afterflow(ModuleInitializationLevel p_level) {
-	(void)p_level;
+	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
+		return;
+	}
+	AfterflowServer::free_singleton();
 }
 
 extern "C" {

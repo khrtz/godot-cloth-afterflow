@@ -162,6 +162,12 @@ void AFGroup::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_end_length"), &AFGroup::get_end_length);
 	ClassDB::bind_method(D_METHOD("set_backstop_bone", "value"), &AFGroup::set_backstop_bone);
 	ClassDB::bind_method(D_METHOD("get_backstop_bone"), &AFGroup::get_backstop_bone);
+	ClassDB::bind_method(D_METHOD("set_sync_bones", "value"), &AFGroup::set_sync_bones);
+	ClassDB::bind_method(D_METHOD("get_sync_bones"), &AFGroup::get_sync_bones);
+	ClassDB::bind_method(D_METHOD("set_sync_strength", "value"), &AFGroup::set_sync_strength);
+	ClassDB::bind_method(D_METHOD("get_sync_strength"), &AFGroup::get_sync_strength);
+	ClassDB::bind_method(D_METHOD("set_sync_spread_degrees", "value"), &AFGroup::set_sync_spread_degrees);
+	ClassDB::bind_method(D_METHOD("get_sync_spread_degrees"), &AFGroup::get_sync_spread_degrees);
 	ClassDB::bind_method(D_METHOD("set_link_diagonal", "value"), &AFGroup::set_link_diagonal);
 	ClassDB::bind_method(D_METHOD("get_link_diagonal"), &AFGroup::get_link_diagonal);
 	ClassDB::bind_method(D_METHOD("set_edge_collision", "value"), &AFGroup::set_edge_collision);
@@ -191,6 +197,10 @@ void AFGroup::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "order_by_angle"), "set_order_by_angle", "get_order_by_angle");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "end_length", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:m"), "set_end_length", "get_end_length");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "backstop_bone"), "set_backstop_bone", "get_backstop_bone");
+	ADD_GROUP("Leg Sync", "sync_");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "sync_bones"), "set_sync_bones", "get_sync_bones");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sync_strength", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_sync_strength", "get_sync_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sync_spread_degrees", PROPERTY_HINT_RANGE, "10,180,1,suffix:deg"), "set_sync_spread_degrees", "get_sync_spread_degrees");
 	ADD_GROUP("Constraints", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "link_diagonal"), "set_link_diagonal", "get_link_diagonal");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "edge_collision"), "set_edge_collision", "get_edge_collision");
@@ -221,6 +231,11 @@ Dictionary AFGroup::to_dict() const {
 	d["end_length"] = end_length;
 	if (!backstop_bone.is_empty()) {
 		d["backstop_bone"] = backstop_bone;
+	}
+	if (!sync_bones.is_empty()) {
+		d["sync_bones"] = sync_bones;
+		d["sync_strength"] = sync_strength;
+		d["sync_spread_degrees"] = sync_spread_degrees;
 	}
 	d["link_diagonal"] = link_diagonal;
 	d["edge_collision"] = edge_collision;
@@ -253,6 +268,11 @@ void AFGroup::from_dict(const Dictionary &p_dict) {
 	order_by_angle = p_dict.get("order_by_angle", order_by_angle);
 	end_length = p_dict.get("end_length", end_length);
 	backstop_bone = p_dict.get("backstop_bone", backstop_bone);
+	if (p_dict.has("sync_bones")) {
+		sync_bones = PackedStringArray(p_dict["sync_bones"]);
+	}
+	sync_strength = p_dict.get("sync_strength", sync_strength);
+	sync_spread_degrees = p_dict.get("sync_spread_degrees", sync_spread_degrees);
 	link_diagonal = p_dict.get("link_diagonal", link_diagonal);
 	edge_collision = p_dict.get("edge_collision", edge_collision);
 	self_collision = p_dict.get("self_collision", self_collision);

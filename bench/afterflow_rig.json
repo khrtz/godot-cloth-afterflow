@@ -5,6 +5,7 @@
     {
       "name": "skirt", "root": "^skirt_c\\d+_1$", "member": "^skirt_c\\d+_\\d+$", "kind": "auto",
       "end_length": 0.0925, "link_diagonal": true, "edge_collision": true, "collision_mask": 1,
+      "sync_bones": ["thigh_l", "thigh_r"], "sync_strength": 0.5, "sync_spread_degrees": 110,
       "profile": {
         "stiffness": 6.0, "stiffness_curve": [[0, 1.0], [1, 0.5]],
         "drag": 3.0, "gravity_scale": 1.0, "radius": 0.02, "angle_limit_degrees": 75,

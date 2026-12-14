@@ -239,7 +239,8 @@ private:
 	void solve_self_collisions();
 	void compute_output(float extra_time, float last_h);
 	void collide_point(int p, const Collider &col, bool record);
-	void collide_edge(int a, int b, const Collider &col, const Vec3 *outward = nullptr);
+	bool edge_may_touch(int a, int b, const Collider &col) const;
+	void collide_edge(int a, int b, const Collider &col, const Vec3 *outward = nullptr); // after edge_may_touch()
 	float collision_push(const Vec3 &x, const Vec3 &x_prev, const Collider &col, float r, Vec3 &out_push) const;
 	float max_overlap(const Vec3 &p, float r, uint32_t mask) const;
 	bool sphere_exit(const Vec3 &head, float len, const Vec3 &p, const Collider &col, float r, Vec3 &out) const;

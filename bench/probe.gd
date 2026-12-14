@@ -169,6 +169,7 @@ func report() -> Dictionary:
 		var corner := 0.0
 		var shape_walk: Array = []
 		var tele := 0.0
+		var tele_dev := 0.0
 		for i in frames.size():
 			var f: Dictionary = frames[i]
 			var G: Dictionary = f["groups"][g]
@@ -179,7 +180,8 @@ func report() -> Dictionary:
 				shape_walk.append(G["shape"])
 			# the first frame at or after each teleport
 			if i > 0 and frames[i - 1]["label"] != f["label"] and f["label"] in ["teleport", "cut"]:
-				tele = maxf(tele, G["jump_rel"] if G.has("jump_rel") else G["jump"])
+				tele = maxf(tele, G["jump_rel"])
+				tele_dev = maxf(tele_dev, G["jump"])
 		var sw := 0.0
 		for x in shape_walk:
 			sw += x
@@ -190,6 +192,7 @@ func report() -> Dictionary:
 			"corner_max": corner,
 			"shape_walk_deg": sw / maxf(1.0, shape_walk.size()),
 			"teleport_jump": tele,
+			"teleport_from_anim": tele_dev,
 		}
 		out[g].merge(_stop_response(g))
 	return out

@@ -1,8 +1,11 @@
 #include "afterflow.h"
+#include "afterflow_server.h"
 
 #include "af_wind.h"
 
+#include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/reg_ex.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/classes/reg_ex_match.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -64,6 +67,19 @@ void lerp_dynamics(af::GroupSettings &r, const af::GroupSettings &a, const af::G
 
 Afterflow::Afterflow() {}
 
+Afterflow::~Afterflow() {
+	if (registered_ && AfterflowServer::get_singleton() != nullptr) {
+		AfterflowServer::get_singleton()->unregister_node(this);
+	}
+}
+
+void Afterflow::set_use_server(bool p_v) {
+	use_server = p_v;
+	if (is_inside_tree()) {
+		_notification(p_v ? NOTIFICATION_ENTER_TREE : NOTIFICATION_EXIT_TREE);
+	}
+}
+
 void Afterflow::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_groups", "groups"), &Afterflow::set_groups);
 	ClassDB::bind_method(D_METHOD("get_groups"), &Afterflow::get_groups);
@@ -97,6 +113,17 @@ void Afterflow::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_wind_frequency"), &Afterflow::get_wind_frequency);
 	ClassDB::bind_method(D_METHOD("set_use_wind_nodes", "enabled"), &Afterflow::set_use_wind_nodes);
 	ClassDB::bind_method(D_METHOD("get_use_wind_nodes"), &Afterflow::get_use_wind_nodes);
+	ClassDB::bind_method(D_METHOD("set_use_server", "enabled"), &Afterflow::set_use_server);
+	ClassDB::bind_method(D_METHOD("get_use_server"), &Afterflow::get_use_server);
+	ClassDB::bind_method(D_METHOD("set_lod_distance", "metres"), &Afterflow::set_lod_distance);
+	ClassDB::bind_method(D_METHOD("get_lod_distance"), &Afterflow::get_lod_distance);
+	ClassDB::bind_method(D_METHOD("set_sleep_distance", "metres"), &Afterflow::set_sleep_distance);
+	ClassDB::bind_method(D_METHOD("get_sleep_distance"), &Afterflow::get_sleep_distance);
+	ClassDB::bind_method(D_METHOD("set_sleep_off_screen", "enabled"), &Afterflow::set_sleep_off_screen);
+	ClassDB::bind_method(D_METHOD("get_sleep_off_screen"), &Afterflow::get_sleep_off_screen);
+	ClassDB::bind_method(D_METHOD("set_visibility_radius", "metres"), &Afterflow::set_visibility_radius);
+	ClassDB::bind_method(D_METHOD("get_visibility_radius"), &Afterflow::get_visibility_radius);
+	ClassDB::bind_method(D_METHOD("is_sleeping"), &Afterflow::is_sleeping);
 
 	ClassDB::bind_method(D_METHOD("reset"), &Afterflow::reset);
 	ClassDB::bind_method(D_METHOD("rebuild"), &Afterflow::rebuild);
@@ -126,6 +153,12 @@ void Afterflow::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "wind_turbulence", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_wind_turbulence", "get_wind_turbulence");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "wind_frequency", PROPERTY_HINT_RANGE, "0,10,0.01,suffix:Hz"), "set_wind_frequency", "get_wind_frequency");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_wind_nodes"), "set_use_wind_nodes", "get_use_wind_nodes");
+	ADD_GROUP("Performance", "");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_server"), "set_use_server", "get_use_server");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_distance", PROPERTY_HINT_RANGE, "0,200,0.1,or_greater,suffix:m"), "set_lod_distance", "get_lod_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "sleep_distance", PROPERTY_HINT_RANGE, "0,500,0.1,or_greater,suffix:m"), "set_sleep_distance", "get_sleep_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sleep_off_screen"), "set_sleep_off_screen", "get_sleep_off_screen");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "visibility_radius", PROPERTY_HINT_RANGE, "0,10,0.01,or_greater,suffix:m"), "set_visibility_radius", "get_visibility_radius");
 	ADD_GROUP("Root", "");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "center_bone"), "set_center_bone", "get_center_bone");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "teleport_distance", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater,suffix:m"), "set_teleport_distance", "get_teleport_distance");
@@ -139,7 +172,17 @@ void Afterflow::_bind_methods() {
 }
 
 void Afterflow::_notification(int p_what) {
-	(void)p_what;
+	AfterflowServer *server = AfterflowServer::get_singleton();
+	if (server == nullptr) {
+		return;
+	}
+	if (p_what == NOTIFICATION_ENTER_TREE && use_server && !registered_) {
+		server->register_node(this);
+		registered_ = true;
+	} else if (p_what == NOTIFICATION_EXIT_TREE && registered_) {
+		server->unregister_node(this);
+		registered_ = false;
+	}
 }
 
 void Afterflow::_skeleton_changed(Skeleton3D *p_old, Skeleton3D *p_new) {
@@ -501,6 +544,7 @@ void Afterflow::_ensure_built() {
 			m.chains.push_back(int(chains_.size()));
 			chains_.push_back(cm);
 		}
+		_build_sync(sk, m);
 		maps_.push_back(m);
 	}
 	for (int i = 0; i < colliders.size(); i++) {
@@ -521,6 +565,64 @@ void Afterflow::_ensure_built() {
 	}
 	built_ = true;
 	emit_signal("rebuilt");
+}
+
+// Leg sync weights: per joint, the share of each sync bone's motion its target follows. Around the
+// group's centre (mean of the chain roots, rest pose, square to the mean chain direction), a chain
+// gets 1 - angle / spread from a bone at that angle; along the chain it grows from 0 at the root to
+// 1 at the tip.
+void Afterflow::_build_sync(Skeleton3D *p_sk, GroupMap &p_map) {
+	p_map.sync_bones.clear();
+	p_map.sync_rest_rel.clear();
+	const Ref<AFGroup> &g = p_map.group;
+	if (g.is_null() || g->sync_bones.is_empty() || p_map.chains.empty()) {
+		return;
+	}
+	p_map.sync_anchor = chains_[p_map.chains[0]].parent;
+	if (p_map.sync_anchor < 0) {
+		return;
+	}
+	const Transform3D anchor_rest = p_sk->get_bone_global_rest(p_map.sync_anchor);
+	for (int i = 0; i < g->sync_bones.size() && i < 8; i++) {
+		const int b = p_sk->find_bone(g->sync_bones[i]);
+		if (b < 0) {
+			UtilityFunctions::push_warning("Afterflow: sync bone '", g->sync_bones[i], "' not found");
+			continue;
+		}
+		p_map.sync_bones.push_back(b);
+		p_map.sync_rest_rel.push_back(anchor_rest.affine_inverse() * p_sk->get_bone_global_rest(b));
+	}
+	const int ns = int(p_map.sync_bones.size());
+	Vector3 centre, down;
+	for (int ci : p_map.chains) {
+		const ChainMap &cm = chains_[ci];
+		const Vector3 r0 = p_sk->get_bone_global_rest(cm.bones[0]).origin;
+		centre += r0;
+		const Transform3D last = p_sk->get_bone_global_rest(cm.bones.back());
+		down += last.xform(Vector3(0, cm.end_length, 0)) - r0;
+	}
+	centre /= float(p_map.chains.size());
+	down = down.length_squared() > 1e-12f ? down.normalized() : Vector3(0, -1, 0);
+	auto around = [&](const Vector3 &p) {
+		Vector3 d = p - centre;
+		d -= down * d.dot(down);
+		return d.length_squared() > 1e-12f ? d.normalized() : Vector3();
+	};
+	const float spread = std::max(1.0f, g->sync_spread_degrees) * float(Math::PI / 180.0);
+	for (int ci : p_map.chains) {
+		ChainMap &cm = chains_[ci];
+		const int nj = int(cm.bones.size()) + 1;
+		cm.sync_w.assign(size_t(nj * ns), 0.0f);
+		const Vector3 dc = around(p_sk->get_bone_global_rest(cm.bones[0]).origin);
+		for (int k = 0; k < ns; k++) {
+			const Vector3 db = around(p_sk->get_bone_global_rest(p_map.sync_bones[k]).origin);
+			const float ang = (dc.length_squared() > 0.0f && db.length_squared() > 0.0f) ? dc.angle_to(db) : float(Math::PI);
+			const float side = std::max(0.0f, 1.0f - ang / spread);
+			for (int j = 0; j < nj; j++) {
+				cm.sync_w[size_t(j * ns + k)] = side * float(j) / float(nj - 1);
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -547,6 +649,45 @@ void Afterflow::_read_inputs(Skeleton3D *p_sk) {
 			sys_.anim_rotation(fb + int(k)) = to_sm(gq * T.basis.orthonormalized().get_quaternion());
 		}
 		sys_.anim_position(fp + int(cm.bones.size())) = to_sm(G.xform(T.xform(Vector3(0, cm.end_length, 0))));
+		const GroupMap &m = maps_[cm.map];
+		const int ns = int(m.sync_bones.size());
+		const float strength = m.group.is_valid() ? m.group->sync_strength : 0.0f;
+		if (ns > 0 && strength > 0.0f) {
+			// each sync bone's motion beyond what it would do fixed to the anchor, in world space
+			const Transform3D A = p_sk->get_bone_global_pose(m.sync_anchor);
+			Transform3D D[8];
+			for (int k = 0; k < ns && k < 8; k++) {
+				const Transform3D Tk = p_sk->get_bone_global_pose(m.sync_bones[k]);
+				D[k] = G * Tk * (A * m.sync_rest_rel[k]).affine_inverse() * G.affine_inverse();
+			}
+			Vector3 before[64];
+			const int nj = std::min(int(cm.bones.size()) + 1, 64);
+			for (int j = 0; j < nj; j++) {
+				before[j] = to_gd(sys_.anim_position(fp + j));
+			}
+			for (int j = 1; j < nj; j++) {
+				const Vector3 x = before[j];
+				Vector3 moved = x;
+				for (int k = 0; k < ns && k < 8; k++) {
+					const float w = strength * cm.sync_w[size_t(j * ns + k)];
+					if (w > 0.0f) {
+						moved += (D[k].xform(x) - x) * w;
+					}
+				}
+				sys_.anim_position(fp + j) = to_sm(moved);
+			}
+			// each bone turned the least to point at its moved child, so bones and joints agree
+			for (int j = 0; j + 1 < nj; j++) {
+				const Vector3 a = before[j + 1] - before[j];
+				const Vector3 b = to_gd(sys_.anim_position(fp + j + 1)) - to_gd(sys_.anim_position(fp + j));
+				if (a.length_squared() < 1e-12f || b.length_squared() < 1e-12f) {
+					continue;
+				}
+				const Quaternion turn(a.normalized(), b.normalized());
+				af::Quat &q = sys_.anim_rotation(fb + j);
+				q = to_sm((turn * to_gd(q)).normalized());
+			}
+		}
 	}
 	for (size_t i = 0; i < collider_refs_.size(); i++) {
 		const Ref<AFCollider> &c = collider_refs_[i];
@@ -685,14 +826,47 @@ void Afterflow::transition_to(const Ref<AFPreset> &p_preset, float p_seconds) {
 	}
 }
 
-void Afterflow::_process_modification_with_delta(double p_delta) {
+// Main thread: everything that touches Godot before the solve. Returns false when there is nothing to
+// solve this frame (no skeleton, inactive, asleep).
+bool Afterflow::_batch_prepare(double p_delta) {
 	Skeleton3D *sk = get_skeleton();
-	if (sk == nullptr) {
-		return;
+	if (sk == nullptr || !is_active() || !is_inside_tree()) {
+		return false;
 	}
 	_ensure_built();
 	if (!built_ || sys_.particle_count() == 0) {
-		return;
+		return false;
+	}
+	// distance and view: sleep (the animation shows) and start again from the animated pose
+	float step_scale = 1.0f;
+	if (lod_distance > 0.0f || sleep_distance > 0.0f || sleep_off_screen) {
+		Viewport *vp = get_viewport();
+		Camera3D *cam = vp != nullptr ? vp->get_camera_3d() : nullptr;
+		if (cam != nullptr) {
+			const Vector3 at = sk->get_global_transform().origin;
+			const float dist = cam->get_global_transform().origin.distance_to(at);
+			bool asleep = sleep_distance > 0.0f && dist > sleep_distance;
+			if (sleep_off_screen && !asleep) {
+				// the centre or any corner of a box of visibility_radius around it in view
+				bool seen = cam->is_position_in_frustum(at);
+				for (int k = 0; k < 8 && !seen; k++) {
+					const Vector3 c = at + Vector3(k & 1 ? 1.0f : -1.0f, k & 2 ? 1.0f : -1.0f, k & 4 ? 1.0f : -1.0f) * visibility_radius;
+					seen = cam->is_position_in_frustum(c);
+				}
+				asleep = !seen;
+			}
+			if (asleep) {
+				sleeping_ = true;
+				return false;
+			}
+			if (lod_distance > 0.0f && dist > lod_distance) {
+				step_scale = 2.0f;
+			}
+		}
+	}
+	if (sleeping_) {
+		sleeping_ = false;
+		reset_requested_ = true; // back in view: from the animated pose, not from where it fell asleep
 	}
 	for (GroupMap &m : maps_) {
 		if (m.core_group < 0) {
@@ -709,6 +883,7 @@ void Afterflow::_process_modification_with_delta(double p_delta) {
 	}
 	const double t0 = now_usec();
 	_read_inputs(sk);
+	sys_.settings().step *= step_scale;
 	if (pending_impulse_.length_squared() > 0.0f) {
 		sys_.add_velocity(to_sm(pending_impulse_));
 		pending_impulse_ = Vector3();
@@ -717,14 +892,40 @@ void Afterflow::_process_modification_with_delta(double p_delta) {
 		sys_.reset();
 		reset_requested_ = false;
 	}
-	const double t1 = now_usec();
-	sys_.advance(float(p_delta));
-	const double t2 = now_usec();
+	last_read_usec_ = now_usec() - t0;
+	pending_delta_ = p_delta;
+	return true;
+}
+
+// Any thread: the solve itself (core only).
+void Afterflow::_batch_solve() {
+	const double t0 = now_usec();
+	sys_.advance(float(pending_delta_));
+	last_solve_usec_ = now_usec() - t0;
+}
+
+void Afterflow::_process_modification_with_delta(double p_delta) {
+	Skeleton3D *sk = get_skeleton();
+	if (sk == nullptr) {
+		return;
+	}
+	AfterflowServer *server = AfterflowServer::get_singleton();
+	AfterflowServer::Result r = AfterflowServer::NOT_HANDLED;
+	if (server != nullptr && use_server && registered_) {
+		r = server->solve_frame(this, p_delta);
+	}
+	if (r == AfterflowServer::SKIPPED) {
+		return;
+	}
+	if (r == AfterflowServer::NOT_HANDLED) {
+		if (!_batch_prepare(p_delta)) {
+			return;
+		}
+		_batch_solve();
+	}
+	const double t0 = now_usec();
 	_write_outputs(sk);
-	const double t3 = now_usec();
-	last_read_usec_ = t1 - t0;
-	last_solve_usec_ = t2 - t1;
-	last_write_usec_ = t3 - t2;
+	last_write_usec_ = now_usec() - t0;
 	frames_++;
 	if (sys_.stats().teleported) {
 		emit_signal("teleported");

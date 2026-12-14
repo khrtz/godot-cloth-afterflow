@@ -9,6 +9,13 @@ import os
 tests = ARGUMENTS.get("tests", "no") in ("yes", "1", "true")
 env = SConscript("thirdparty/godot-cpp/SConstruct", {"api_version": "4.7"})
 env.Append(CPPPATH=["src/", "thirdparty/"])
+# the solver is float arithmetic in tight loops: let the compiler reorder it (results stay the same
+# from run to run with one binary; they may differ between compilers). Only for the solver's own files.
+core_env = env.Clone()
+if env.get("is_msvc", False):
+    core_env.Append(CCFLAGS=["/fp:fast"])
+else:
+    core_env.Append(CCFLAGS=["-ffast-math", "-fno-finite-math-only"])
 
 core_sources = Glob("src/core/*.cpp")
 godot_sources = Glob("src/godot/*.cpp")
@@ -17,12 +24,13 @@ out = "addons/afterflow/bin/libafterflow{}{}".format(env["suffix"], env["SHLIBSU
 if env["platform"] == "macos":
     out = "addons/afterflow/bin/libafterflow.{}.{}.framework/libafterflow.{}.{}".format(
         env["platform"], env["target"], env["platform"], env["target"])
-library = env.SharedLibrary(out, source=core_sources + godot_sources)
+core_objs = [core_env.SharedObject(s) for s in core_sources]
+library = env.SharedLibrary(out, source=core_objs + godot_sources)
 env.NoCache(library)
 Default(library)
 
 if tests:
-    tenv = env.Clone()
+    tenv = core_env.Clone()
     tenv.Append(CPPDEFINES=["AF_CORE_TESTS"])
     objs = [tenv.Object("build/tests/" + os.path.splitext(os.path.basename(str(s)))[0] + tenv["OBJSUFFIX"], s) for s in core_sources]
     objs += [tenv.Object("build/tests/test_solver" + tenv["OBJSUFFIX"], "tests/core/test_solver.cpp")]
