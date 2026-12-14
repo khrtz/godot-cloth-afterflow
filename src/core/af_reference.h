@@ -14,11 +14,10 @@
 //  3. outward swing: each column is a chain in its own radial plane (the group's axis and the column);
 //     the segment to row r keeps its rest length and turns from where it hangs (step 2) outward, never
 //     inward, by the least angle that keeps its lower end the margin outside every driver shape;
-//  4. the hoop's tie: per row from the top, each column's angle raised to the Lipschitz envelope of the
-//     row's angles round the ring (neighbours' angles differ by no more than the hoop limit lets the
-//     radius change: as far as the pleats open, measured on the mesh, `hoop_open`; else rest x
-//     (1 + hoop_slack)); outward only, so the particle stays clear (the clear angles are closed upward).
-//     Exact and order free; the columns keep their rest lengths. Diagonals are measured, not bound;
+//  4. nothing more (v2.1): the hoops are not bound by the reference; the physics keeps them within the
+//     pleats' opening (measured on the mesh, `hoop_open`; else rest x (1 + hoop_slack)) with history.
+//     The reference is the bound of the max distance and the place to put the cloth on a teleport. The
+//     hoops and the diagonals are measured, not bound;
 //  5. margin: the particle's radius plus the sag of a straight edge over a round shape: an edge of
 //     length c between two particles on a cylinder of radius r cuts c^2 / 8r into it. The render mesh
 //     runs straight between the bones, so where the author's columns are far apart the margin grows
@@ -43,7 +42,6 @@ struct ReferenceSettings {
 	float hang = 1.0f; // share of the turn toward the gravity (0 = carried by the frame as at rest)
 	float particle_radius = 0.015f;
 	float hoop_slack = 0.02f; // where the lattice has no measured opening: neighbours in a row may be this share over their rest distance
-	bool hoop_envelope = true; // step 4 (off: each column alone, for measuring)
 	float max_angle = 3.14159265358979f; // furthest a segment turns out from the group's axis (rad)
 	int max_steps = 64; // steps of the outward search per segment
 	// each segment starts its outward search from the way to its own hung rest place (below a shape the
@@ -55,7 +53,6 @@ struct ReferenceStats {
 	int unresolved = 0; // segments that found no place outside the shapes within max_angle
 	int hoop_over = 0; // neighbours further apart than their limit
 	int diag_over = 0; // cell diagonals longer than both rows' pleats open let them be (measured, not bound)
-	int lifted = 0; // particles the envelope turned out past their own angle
 	int steps = 0; // shape tests over the frame
 };
 
@@ -126,7 +123,6 @@ private:
 	void gather_candidates(int c, int r, const RefShape *shapes, const ReferenceSettings &s);
 	// the least angle from `theta` on that puts the segment's end outside the shapes
 	float swing_out(const Vec3 &o, float len, const Vec3 &u, const Vec3 &v, float theta, int i, const RefShape *shapes, const ReferenceSettings &s);
-	void envelope_row(int r, const Vec3 &u, const ReferenceSettings &s);
 	Vec3 place(int c, int r, float th, const Vec3 &u) const;
 
 	std::vector<int> rows_, first_;
@@ -146,7 +142,6 @@ private:
 	std::vector<int> column_cand_, cand_; // this frame: per column / per particle, the shapes it may meet
 	std::vector<int> col_first_, col_count_; // per column: its run in column_cand_
 	std::vector<int> cand_first_, cand_count_; // per particle: its run in cand_
-	std::vector<float> mu_, env_; // per column, this row: the pair's step (-1: no pair); the envelope
 	ReferenceStats stats_;
 };
 

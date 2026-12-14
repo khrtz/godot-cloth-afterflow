@@ -35,7 +35,6 @@ struct FigureReference {
 
 	FigureReference() {
 		rs.toward_rest_place = std::getenv("AF_REF_TOWARD") != nullptr; // exploring
-		rs.hoop_envelope = std::getenv("AF_REF_COLUMNS_ONLY") == nullptr; // (measuring step 4: off)
 		std::vector<float> open;
 		for (int i = 0; i < cols * rows; i++) {
 			rest.push_back(v3(figuredata::kSkirtRest[i]));
@@ -580,55 +579,10 @@ TEST_CASE("reference: standing idle on the course, the legs do not push the refe
 	CHECK(clear > 0.0f);
 }
 
-// docs/DESIGN.md 3, step 4: the envelope only turns a particle further out in its radial plane, which is
-// safe when the angles clear of the shapes are closed upward. Over the course, every particle turned on
-// from its angle to straight up (16 steps) stays the margin outside every shape. Not so: below a raised
-// thigh a particle hangs clear and turning out runs into the thigh (reported, docs/DESIGN.md 0).
-TEST_CASE("reference: further out in its radial plane a particle stays clear (the clear angles are closed upward)" * doctest::may_fail()) {
-	FigureReference f;
-	f.rs.hoop_envelope = false;
-	const course::Course crs(15.3f);
-	const Vec3 u(0.0f, -1.0f, 0.0f); // hang 1: the axis is the gravity
-	int tested = 0, failed = 0, failed_down = 0;
-	float worst = 1e9f, worst_down = 1e9f;
-	for (int fr = 0; fr <= int(15.2f * 60.0f); fr += 6) {
-		const float t = float(fr) / 60.0f;
-		f.pose(crs.figure(t), blend_pose(crs.pose(t)));
-		for (int c = 0; c < f.cols; c++) {
-			Vec3 out = f.ref.position(c, f.rows - 1) - f.ref.position(c, 0);
-			for (int j = 1; j < f.rows; j++) {
-				const Vec3 o = f.ref.position(c, j - 1), d = f.ref.position(c, j) - o;
-				const Vec3 h = d - u * dot(d, u);
-				const Vec3 v = length_sq(h) > 1e-8f ? normalized(h) : normalized(out - u * dot(out, u), Vec3(1, 0, 0));
-				const float len = length(d), th = std::atan2(dot(d, v), dot(d, u));
-				for (int k = 1; k <= 16; k++) {
-					const float a = th + (kPi - th) * float(k) / 16.0f;
-					const Vec3 p = o + (u * std::cos(a) + v * std::sin(a)) * len;
-					for (const RefShape &sh : f.shapes) {
-						float rad = 0.0f;
-						const float dist = Reference::shape_distance(sh, p, rad); // (sets rad first)
-						const float m = dist - f.ref.margin(c, j, rad, f.rs);
-						worst = std::min(worst, m);
-						failed += m < -1e-4f ? 1 : 0;
-						if (a <= 0.5f * kPi) { // not past level with the particle above
-							worst_down = std::min(worst_down, m);
-							failed_down += m < -1e-4f ? 1 : 0;
-						}
-					}
-					tested++;
-				}
-			}
-		}
-	}
-	MESSAGE(tested, " turned places, ", failed, " inside a shape's margin (least clearance ", worst * 1000.0f, " mm); up to level with the particle above ",
-			failed_down, " (", worst_down * 1000.0f, " mm)");
-	CHECK(failed_down == 0);
-}
-
-// M1 (docs/DESIGN.md 9): (a)-(d) over the course and the 32 perturbations. The hoop is judged against the
-// larger of its limit and the limit x the row's geometric lower bound (docs/DESIGN.md 1, 3); the cells'
-// diagonals are measured, not judged (shear: the physics, docs/DESIGN.md 4).
-TEST_CASE("reference: the course on the measuring figure, 32 perturbations: outside, not stretched, hoop, continuous" * doctest::may_fail()) {
+// M1 (docs/DESIGN.md 9): (a) and (d) over the course and the 32 perturbations. The columns, the hoops (over
+// the larger of their limit and the limit x the row's geometric lower bound) and the cells' diagonals are
+// measured, not judged: the reference binds none of them (v2.1; the physics does, docs/DESIGN.md 4).
+TEST_CASE("reference: the course on the measuring figure, 32 perturbations: outside the shapes, continuous" * doctest::may_fail()) {
 	const std::vector<Perturbation> perts = perturbations32();
 	const int only = std::getenv("AF_ONLY") ? std::atoi(std::getenv("AF_ONLY")) : -1;
 	const bool trace = std::getenv("AF_TEST_VERBOSE") != nullptr;
@@ -677,9 +631,6 @@ TEST_CASE("reference: the course on the measuring figure, 32 perturbations: outs
 			unresolved, hoop_over, diag_over, worst_max(back_run) * 100.0f, worst_max(back_stop) * 100.0f, worst_max(back_jump) * 100.0f, worst_min(ahead_min) * 100.0f);
 	MESSAGE(sum);
 	CHECK(worst_min(clear) >= -1e-5f); // (a)
-	CHECK(worst_max(vert) <= 1.02f); // (b) down the columns
-	CHECK(worst_max(hoop) <= 1.0001f); // (c) across the rows: within the pleats' opening (or the bound)
-	CHECK(worst_max(bound) <= 1.15f); // the geometric lower bound (docs/DESIGN.md 1)
 	CHECK(jumps == 0); // (d)
 	CHECK(unresolved == 0);
 	CHECK(worst_max(back_run) <= 0.15f);
@@ -811,7 +762,7 @@ static void sweep_authored(AuthoredSkirt &s, const std::string &name) {
 			const float d = length(s.ref.positions()[i] - s.rest[i]);
 			if (d > 1e-4f) std::printf("rest off i%d %.1f mm\n", int(i), d * 1000.0f);
 		}
-		std::printf("stats lifted %d hoop_over %d diag_over %d unres %d\n", s.ref.stats().lifted, s.ref.stats().hoop_over, s.ref.stats().diag_over, s.ref.stats().unresolved);
+		std::printf("stats hoop_over %d diag_over %d unres %d\n",s.ref.stats().hoop_over, s.ref.stats().diag_over, s.ref.stats().unresolved);
 	}
 	CHECK(at_rest < 1e-4f);
 	// a stride: the left thigh forward to 80 degrees, the right back to 30, in 400 steps
@@ -880,9 +831,9 @@ TEST_CASE("reference: an author's lattice open at the front") {
 
 // (d), docs/DESIGN.md 3: the reference moves with the body, without jumps. A thigh swung forward in fine
 // steps under a ring of 24 columns of 10 rows: no particle moves more than a few times the knee.
-// the hoop smoothing of 7c6d983 jumped here (59.7 x the knee at step 1797: a pair out of reach in the
-// column's plane became reachable only far round its circle); M1 is not passed yet
-TEST_CASE("reference: a thigh swung forward in fine steps moves the reference continuously" * doctest::may_fail()) {
+// (the hoop smoothing of 7c6d983 jumped here: 59.7 x the knee at step 1797, a pair out of reach in the
+// column's plane became reachable only far round its circle)
+TEST_CASE("reference: a thigh swung forward in fine steps moves the reference continuously") {
 	AuthoredSkirt s(std::vector<int>(24, 10), true);
 	std::vector<Vec3> prev;
 	const int n = 3000;

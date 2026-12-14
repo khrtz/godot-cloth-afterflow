@@ -50,8 +50,6 @@ void Reference::build(const std::vector<Vec3> &rest, const std::vector<int> &row
 	cand_count_.assign(size_t(n), 0);
 	out_rest_.assign(size_t(columns), Vec3());
 	out_w_.assign(size_t(columns), Vec3());
-	mu_.assign(size_t(columns), 0.0f);
-	env_.assign(size_t(columns), 0.0f);
 	col_first_.assign(size_t(columns), 0);
 	col_count_.assign(size_t(columns), 0);
 	for (size_t i = 0; i < hoop_open.size() && i < size_t(n); i++) {
@@ -315,49 +313,6 @@ Vec3 Reference::place(int c, int r, float th, const Vec3 &u) const {
 	return x_[size_t(index(c, r - 1))] + (u * std::cos(th) + out_w_[size_t(c)] * std::sin(th)) * len_[size_t(index(c, r))];
 }
 
-// Step 4 on row r: the Lipschitz envelope of the row's angles round the ring, theta_env[i] =
-// max_j (theta_j - mu d(i, j)), by two laps forward and back (exact, whatever the order of the columns);
-// mu per pair from its hoop limit: sqrt(H^2 - h^2) / L, the most the radius may change in one step over
-// the segment's length (docs/DESIGN.md 3). Only ever outward of the column's own angle, where the shapes
-// are no nearer (the clear angles are closed upward).
-void Reference::envelope_row(int r, const Vec3 &u, const ReferenceSettings &s) {
-	const int columns = this->columns();
-	for (int c = 0; c < columns; c++) {
-		const int c2 = next_column(c);
-		mu_[size_t(c)] = -1.0f;
-		if (c2 < 0 || r >= rows_[size_t(c)] || r >= rows_[size_t(c2)] || hoop_rest_[size_t(index(c, r))] <= 0.0f) {
-			continue;
-		}
-		const float H = hoop_limit(c, r, s), h = hoop_rest_[size_t(index(c, r))];
-		const float L = std::max(std::min(len_[size_t(index(c, r))], len_[size_t(index(c2, r))]), 1e-6f);
-		mu_[size_t(c)] = std::sqrt(std::max(0.0f, H * H - h * h)) / L;
-	}
-	for (int c = 0; c < columns; c++) {
-		env_[size_t(c)] = r < rows_[size_t(c)] ? theta_[size_t(index(c, r))] : -1e30f;
-	}
-	const int laps = closed_ ? 2 : 1;
-	for (int k = 0; k < laps * columns; k++) {
-		const int c = k % columns;
-		if (mu_[size_t(c)] >= 0.0f) {
-			float &e = env_[size_t(next_column(c))];
-			e = std::max(e, env_[size_t(c)] - mu_[size_t(c)]);
-		}
-	}
-	for (int k = laps * columns - 1; k >= 0; k--) {
-		const int c = k % columns;
-		if (mu_[size_t(c)] >= 0.0f) {
-			env_[size_t(c)] = std::max(env_[size_t(c)], env_[size_t(next_column(c))] - mu_[size_t(c)]);
-		}
-	}
-	for (int c = 0; c < columns; c++) {
-		if (r < rows_[size_t(c)] && env_[size_t(c)] > theta_[size_t(index(c, r))]) {
-			theta_[size_t(index(c, r))] = std::min(env_[size_t(c)], s.max_angle);
-			x_[size_t(index(c, r))] = place(c, r, theta_[size_t(index(c, r))], u);
-			stats_.lifted++;
-		}
-	}
-}
-
 void Reference::update(const Xform &frame, const Vec3 *roots, const RefShape *shapes, int shape_count, const ReferenceSettings &s) {
 	stats_ = ReferenceStats();
 	const int columns = this->columns();
@@ -403,10 +358,7 @@ void Reference::update(const Xform &frame, const Vec3 *roots, const RefShape *sh
 			theta_[i] = swing_out(o, len_[i], u, v, start, int(i), shapes, s);
 			x_[i] = place(c, r, theta_[i], u);
 		}
-		// 4. the row's hoops and diagonals
-		if (s.hoop_envelope) {
-			envelope_row(r, u, s);
-		}
+		// 4. the row's hoops and diagonals, measured
 		for (int c = 0; c < columns; c++) {
 			const int c2 = next_column(c);
 			if (c2 < 0 || r >= rows_[size_t(c)] || r >= rows_[size_t(c2)]) {
