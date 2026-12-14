@@ -41,7 +41,7 @@
     "gravity_scale": 1.0,
     "radius": 0.015,
     "angle_limit_degrees": 0,
-    "tether": 0.22,
+    "tether": 0.3,
     "tether_curve": [
      [
       0,
@@ -59,8 +59,8 @@
     "tether_slack": 0.05,
     "bend_compliance": 0.1,
     "gravity_falloff": 0.5,
-    "follow_move": 0.7,
-    "follow_rotate": 0.7,
+    "follow_move": 0.9,
+    "follow_rotate": 0.9,
     "max_move_speed": 2.5,
     "max_rotate_speed_degrees": 240,
     "max_particle_speed": 6.0,
