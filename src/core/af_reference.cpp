@@ -50,8 +50,8 @@ void Reference::build(const std::vector<Vec3> &rest, const std::vector<int> &row
 	cand_count_.assign(size_t(n), 0);
 	out_rest_.assign(size_t(columns), Vec3());
 	out_w_.assign(size_t(columns), Vec3());
-	acc_.assign(size_t(columns), Vec3());
-	acc_n_.assign(size_t(columns), 0);
+	mu_.assign(size_t(columns), 0.0f);
+	env_.assign(size_t(columns), 0.0f);
 	col_first_.assign(size_t(columns), 0);
 	col_count_.assign(size_t(columns), 0);
 	for (size_t i = 0; i < hoop_open.size() && i < size_t(n); i++) {
@@ -311,104 +311,49 @@ float Reference::swing_out(const Vec3 &o, float len, const Vec3 &u, const Vec3 &
 	return th;
 }
 
-// The same walk over the sphere: toward the deepest shape's outward normal, as seen on the sphere.
-bool Reference::walk_out(const Vec3 &o, float len, Vec3 &e, int i, const RefShape *shapes, const ReferenceSettings &s) {
-	if (cand_count_[size_t(i)] == 0) {
-		return true;
-	}
-	for (int k = 0; k < s.max_steps; k++) {
-		const Vec3 p = o + e * len;
-		int w = -1;
-		const float d = clearance(p, i, shapes, s, &w);
-		if (d >= 0.0f) {
-			return true;
-		}
-		const RefShape &sh = shapes[w];
-		const Vec3 n = p - lerp(sh.a, sh.b, round_cone_t(sh, p));
-		const Vec3 t = n - e * dot(n, e);
-		if (length_sq(t) < 1e-14f) {
-			return false;
-		}
-		const float a = (-d + 2e-5f) / len;
-		e = normalized(e * std::cos(a) + normalized(t) * std::sin(a), e);
-	}
-	return false;
-}
-
 Vec3 Reference::place(int c, int r, float th, const Vec3 &u) const {
 	return x_[size_t(index(c, r - 1))] + (u * std::cos(th) + out_w_[size_t(c)] * std::sin(th)) * len_[size_t(index(c, r))];
 }
 
-// Step 4 on row r: Jacobi iterations over the hoops and the cells' diagonals (docs/DESIGN.md 3).
-void Reference::smooth_row(int r, const Vec3 &u, const RefShape *shapes, const ReferenceSettings &s) {
+// Step 4 on row r: the Lipschitz envelope of the row's angles round the ring, theta_env[i] =
+// max_j (theta_j - mu d(i, j)), by two laps forward and back (exact, whatever the order of the columns);
+// mu per pair from its hoop limit: sqrt(H^2 - h^2) / L, the most the radius may change in one step over
+// the segment's length (docs/DESIGN.md 3). Only ever outward of the column's own angle, where the shapes
+// are no nearer (the clear angles are closed upward).
+void Reference::envelope_row(int r, const Vec3 &u, const ReferenceSettings &s) {
 	const int columns = this->columns();
-	auto reaches = [&](int c) { return c >= 0 && r < rows_[size_t(c)]; };
-	// a pair over its limit by more than this share counts
-	constexpr float kTol = 1e-5f;
-	for (int it = 0; it < s.hoop_iterations; it++) {
-		bool over = false;
-		for (int c = 0; c < columns; c++) {
-			acc_[size_t(c)] = Vec3();
-			acc_n_[size_t(c)] = 0;
+	for (int c = 0; c < columns; c++) {
+		const int c2 = next_column(c);
+		mu_[size_t(c)] = -1.0f;
+		if (c2 < 0 || r >= rows_[size_t(c)] || r >= rows_[size_t(c2)] || hoop_rest_[size_t(index(c, r))] <= 0.0f) {
+			continue;
 		}
-		for (int c = 0; c < columns; c++) {
-			const int c2 = next_column(c);
-			if (!reaches(c) || !reaches(c2)) {
-				continue;
-			}
-			const Vec3 &p = position(c, r), &q = position(c2, r);
-			// the hoop: both ends halfway
-			const float lim = hoop_limit(c, r, s);
-			const Vec3 d = q - p;
-			const float dl = length(d);
-			if (dl > lim * (1.0f + kTol)) {
-				const Vec3 corr = d * (0.5f * (dl - lim) / dl);
-				acc_[size_t(c)] += corr;
-				acc_[size_t(c2)] -= corr;
-				acc_n_[size_t(c)]++;
-				acc_n_[size_t(c2)]++;
-				over = true;
-			}
-			// the cell's diagonals: the end in the row above stays
-			const float dlim = diag_limit(c, r, s);
-			const int ends[2][2] = { { c, c2 }, { c2, c } };
-			for (const auto &e : ends) {
-				const Vec3 dd = position(e[0], r - 1) - position(e[1], r);
-				const float l = length(dd);
-				if (l > dlim * (1.0f + kTol)) {
-					acc_[size_t(e[1])] += dd * ((l - dlim) / l);
-					acc_n_[size_t(e[1])]++;
-					over = true;
-				}
-			}
+		const float H = hoop_limit(c, r, s), h = hoop_rest_[size_t(index(c, r))];
+		const float L = std::max(std::min(len_[size_t(index(c, r))], len_[size_t(index(c2, r))]), 1e-6f);
+		mu_[size_t(c)] = std::sqrt(std::max(0.0f, H * H - h * h)) / L;
+	}
+	for (int c = 0; c < columns; c++) {
+		env_[size_t(c)] = r < rows_[size_t(c)] ? theta_[size_t(index(c, r))] : -1e30f;
+	}
+	const int laps = closed_ ? 2 : 1;
+	for (int k = 0; k < laps * columns; k++) {
+		const int c = k % columns;
+		if (mu_[size_t(c)] >= 0.0f) {
+			float &e = env_[size_t(next_column(c))];
+			e = std::max(e, env_[size_t(c)] - mu_[size_t(c)]);
 		}
-		if (!over) {
-			return;
+	}
+	for (int k = laps * columns - 1; k >= 0; k--) {
+		const int c = k % columns;
+		if (mu_[size_t(c)] >= 0.0f) {
+			env_[size_t(c)] = std::max(env_[size_t(c)], env_[size_t(next_column(c))] - mu_[size_t(c)]);
 		}
-		stats_.iterations++;
-		for (int c = 0; c < columns; c++) {
-			if (acc_n_[size_t(c)] == 0) {
-				continue;
-			}
-			const size_t i = size_t(index(c, r));
-			const Vec3 &o = x_[size_t(index(c, r - 1))];
-			const Vec3 &v = out_w_[size_t(c)];
-			const float len = len_[i];
-			// on the sphere round the particle above
-			Vec3 e = normalized(x_[i] + acc_[size_t(c)] / float(acc_n_[size_t(c)]) - o, (x_[i] - o) / std::max(len, 1e-9f));
-			// never inward of where it hangs: its angle in the radial plane at least the hung one
-			const float eu = dot(e, u), ev = dot(e, v);
-			if (std::atan2(ev, eu) < theta_rest_[i]) {
-				const Vec3 side = e - u * eu - v * ev;
-				const float k = std::sqrt(std::max(0.0f, 1.0f - length_sq(side)));
-				e = normalized(side + (u * std::cos(theta_rest_[i]) + v * std::sin(theta_rest_[i])) * k, e);
-			}
-			if (!walk_out(o, len, e, int(i), shapes, s) || std::atan2(dot(e, v), dot(e, u)) < theta_rest_[i] - 1e-4f) {
-				stats_.undone++;
-				continue;
-			}
-			x_[i] = o + e * len;
-			theta_[i] = std::atan2(dot(e, v), dot(e, u));
+	}
+	for (int c = 0; c < columns; c++) {
+		if (r < rows_[size_t(c)] && env_[size_t(c)] > theta_[size_t(index(c, r))]) {
+			theta_[size_t(index(c, r))] = std::min(env_[size_t(c)], s.max_angle);
+			x_[size_t(index(c, r))] = place(c, r, theta_[size_t(index(c, r))], u);
+			stats_.lifted++;
 		}
 	}
 }
@@ -459,7 +404,9 @@ void Reference::update(const Xform &frame, const Vec3 *roots, const RefShape *sh
 			x_[i] = place(c, r, theta_[i], u);
 		}
 		// 4. the row's hoops and diagonals
-		smooth_row(r, u, shapes, s);
+		if (s.hoop_envelope) {
+			envelope_row(r, u, s);
+		}
 		for (int c = 0; c < columns; c++) {
 			const int c2 = next_column(c);
 			if (c2 < 0 || r >= rows_[size_t(c)] || r >= rows_[size_t(c2)]) {
