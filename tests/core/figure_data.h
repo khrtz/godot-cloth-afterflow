@@ -6,6 +6,7 @@ namespace figuredata {
 
 constexpr int kSkirtColumns = 24;
 constexpr int kSkirtRows = 14;
+constexpr float kSkirtEndLength = 0.01200f; // the hem beyond the last bone head (m)
 // skirt bone heads at rest (skeleton space), column by column, waistband first
 static const float kSkirtRest[][3] = {
 	{ 0.00000f, 1.04587f, 0.13636f },

@@ -205,6 +205,10 @@ public:
 	int chain_particle_count(int c) const { return chains_[c].count; }
 	int chain_first_bone(int c) const { return chains_[c].first_bone; }
 	int chain_group(int c) const { return chains_[c].group; }
+	// a cloth mesh's chain: how far (m) its shown end reaches beyond the last particle (the last bone's
+	// length; the engine turns that bone with the surface). The point there, on the line from the
+	// particle before, takes part in the contacts and moves the last particle; 0 = none
+	float &chain_tip_length(int c) { return chains_[c].tip; }
 	ParticleParams &params(int particle) { return params_[particle]; }
 	int link_count() const { return int(links_.size()); }
 	void link(int i, int &a, int &b, bool &diagonal) const {
@@ -269,6 +273,7 @@ private:
 		int first_bone = 0;
 		int index_in_group = 0;
 		int sub = 1; // particles per bone (1 = the joints only)
+		float tip = 0.0f; // cloth mesh: the shown end beyond the last particle (m)
 	};
 	struct Collider {
 		ColliderDesc desc;
@@ -407,6 +412,9 @@ private:
 	struct ClothContact {
 		int a = 0, b = -1; // the particle, or a lattice edge a -> b at s
 		float s = 0.0f;
+		// the end of a chain beyond its last particle a (tip_point(): s m on from b through a); the
+		// contact moves a only
+		bool tip = false;
 		int col = 0;
 		int group = 0;
 		// the plane where the shape is when the frame starts: outward normal, and a point on it as the
@@ -420,6 +428,7 @@ private:
 	void solve_cloth_contacts(int gi);
 	std::vector<int> contact_first_, contact_index_; // the point contacts of each particle
 	void contact_slide(int p, Vec3 &move) const;
+	static Vec3 tip_point(const Vec3 &last, const Vec3 &before, float length) { return last + normalized(last - before, Vec3(0, -1, 0)) * length; }
 	void contact_plane(const ClothContact &c, bool start, Vec3 &n, Vec3 &p) const;
 	void solve_cloth_group(int gi, float h, bool last);
 	// cloth meshes: particles pinched between two shapes (opposing normals: a skirt between thigh and

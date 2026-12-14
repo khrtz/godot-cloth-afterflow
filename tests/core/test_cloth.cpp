@@ -287,6 +287,35 @@ struct Skirt {
 		}
 		return worst;
 	}
+	// the same against the standing pose turned only by the root's heading (its turn about the world's
+	// vertical): the angle between a particle's direction from the axis and the direction of its column
+	// standing. The animated pose itself turns with a pelvis pitched forward in a sprint (23 degrees): its
+	// front hem then hangs near under the waist and points to the side, and a hem lying over a raised knee
+	// in front of the body counted as gone round it (91 degrees)
+	float wrap_heading(const Xform &root) const {
+		const Vec3 up(0, 1, 0);
+		const Quat heading = normalized(Quat(0.0f, root.rot.y, 0.0f, root.rot.w));
+		float worst = 0.0f;
+		for (int i = 0; i < sys.particle_count(); i++) {
+			if (i % rows == 0) {
+				continue;
+			}
+			Vec3 a = heading.rotate(rest[size_t(i)]);
+			Vec3 x = sys.output_position(i) - root.pos;
+			a = a - up * dot(a, up);
+			x = x - up * dot(x, up);
+			if (length(x) < 0.10f) {
+				continue; // near the axis (a hem pushed in under the body): no side to wrap round
+			}
+			const float ang = std::acos(clampf(dot(normalized(a), normalized(x)), -1.0f, 1.0f));
+			if (ang > worst) {
+				worst = ang;
+				wrap_at = i;
+				wrap_r = length(x);
+			}
+		}
+		return worst;
+	}
 	// largest distance of the waistband row from its animated place, simulation and shown pose
 	float waist_dev() const {
 		float worst = 0.0f;
@@ -519,11 +548,11 @@ static ClipResult run_clip(Skirt &s, const char *name, float v, float seconds, c
 		const float d = s.leg_depth();
 		res.depth = std::max(res.depth, d);
 		res.ref = std::max(res.ref, s.ref_depth());
-		res.wrap = std::max(res.wrap, s.wrap(root));
+		res.wrap = std::max(res.wrap, s.wrap_heading(root));
 		res.waist = std::max(res.waist, s.waist_dev());
-		if (trace && (f % 6 == 0 || std::getenv("AF_ALLFRAMES") || d > 0.0f || s.wrap(root) > 1.4f)) {
+		if (trace && (f % 6 == 0 || std::getenv("AF_ALLFRAMES") || d > 0.0f || s.wrap_heading(root) > 1.4f)) {
 			std::printf("t %.2f stretch %.2f (c%d r%d - c%d r%d) depth %5.1f mm (c%d r%d col %d) ref %5.1f mm wrap %5.1f deg at c%d r%d rad %.3f\n", t, s.stretch(), s.stretch_a / s.rows, s.stretch_a % s.rows, s.stretch_b / s.rows, s.stretch_b % s.rows, d * 1000.0f,
-					s.depth_at / s.rows, s.depth_at % s.rows, s.depth_col, s.ref_depth() * 1000.0f, s.wrap(root) * 57.3f, s.wrap_at / s.rows, s.wrap_at % s.rows, s.wrap_r);
+					s.depth_at / s.rows, s.depth_at % s.rows, s.depth_col, s.ref_depth() * 1000.0f, s.wrap_heading(root) * 57.3f, s.wrap_at / s.rows, s.wrap_at % s.rows, s.wrap_r);
 		}
 	}
 	return res;
@@ -819,6 +848,9 @@ struct CourseSkirt {
 			sys.bind_position(i) = rest[size_t(i)];
 		}
 		sys.set_bind_valid(true);
+		for (int c = 0; c < cols; c++) {
+			sys.chain_tip_length(c) = std::getenv("AF_NOTIP") ? 0.0f : kSkirtEndLength; // as the engine layer (Afterflow::_rebuild, end_length); (the override: exploring)
+		}
 		pel0 = v3(kJoints[0].origin);
 		for (int s = 0; s < 2; s++) {
 			thigh0[s] = v3(kJoints[1 + s].origin);
@@ -1167,6 +1199,12 @@ TEST_CASE("cloth stage 3: the course's run, stop and jump on the measuring figur
 		}
 		s.grow = kPerturbations[k].grow;
 		s.shift = kPerturbations[k].shift;
+		if (std::getenv("AF_PERT")) { // exploring: AF_PERT=<grow mm>,<shift x mm>,<shift z mm> replaces the perturbation
+			float g = 0.0f, sx = 0.0f, sz = 0.0f;
+			std::sscanf(std::getenv("AF_PERT"), "%f,%f,%f", &g, &sx, &sz);
+			s.grow = g * 0.001f;
+			s.shift = Vec3(sx * 0.001f, 0.0f, sz * 0.001f);
+		}
 		s.build();
 		const auto res = run_course(s, 15.2f);
 		double e = 0.0, ea = 0.0, ew[2] = {};
@@ -1235,7 +1273,7 @@ TEST_CASE("cloth stage 0: the course's sprint and jog clips") {
 			worst.wrap = std::max(worst.wrap, r.wrap);
 			worst.waist = std::max(worst.waist, r.waist);
 		}
-		MESSAGE(std::string(name), ": stretch p99 per run", runs, "; worst: depth ", worst.depth * 1000.0f, " mm reference in the legs ", worst.ref * 1000.0f, " mm wrap ", worst.wrap * 57.3f, " deg");
+		MESSAGE(std::string(name), ": stretch p99 per run", runs, "; worst: depth ", worst.depth * 1000.0f, " mm reference in the legs ", worst.ref * 1000.0f, " mm wrap (against the standing pose turned by the heading) ", worst.wrap * 57.3f, " deg");
 		CAPTURE(name);
 		CHECK(worst_p99 <= 1.3f);
 		CHECK(worst.depth < 0.005f);
@@ -1377,6 +1415,66 @@ TEST_CASE("cloth stage 0: a sphere turning about its centre does not move the cl
 	}
 	MESSAGE("largest move of a free particle in a frame: ", worst * 1000.0f, " mm");
 	CHECK(worst < 0.002f);
+}
+
+// The shown end of a cloth mesh's column lies beyond its last particle (the last bone turned with the
+// surface, end_length on): a point the contacts did not see. The course's hem went 28.5 mm into a thigh
+// there (Godot, perturbation 7, 9.567 s, thigh_r c19 j14) and the real mesh 22.2 mm into a boot (run,
+// 6.2 s, the bone beyond the last row). A sheet hangs on a ball under it: its last particles rest on the
+// ball, the ends beyond them point into it. Returns the deepest end inside the ball (m, beyond the
+// particle's radius) over 1 s.
+static float hem_tip_depth(float tip) {
+	System sys;
+	GroupSettings gs = Skirt::settings();
+	gs.kind = GroupKind::Sheet;
+	gs.tether_slack = -1.0f;
+	const int g = sys.add_group(gs);
+	const int c0 = sys.add_chain(g, 3), c1 = sys.add_chain(g, 3);
+	sys.chain_tip_length(c0) = tip;
+	sys.chain_tip_length(c1) = tip;
+	ColliderDesc d;
+	d.shape = ColliderShape::Sphere;
+	d.radius_a = 0.1f;
+	const int ball = sys.add_collider(d);
+	sys.finalize();
+	const Vec3 rest[6] = { Vec3(-0.02f, 0, 0), Vec3(-0.02f, -0.04f, 0), Vec3(-0.02f, -0.08f, 0), Vec3(0.02f, 0, 0), Vec3(0.02f, -0.04f, 0), Vec3(0.02f, -0.08f, 0) };
+	const float r = 0.01f;
+	for (int i = 0; i < 6; i++) {
+		sys.params(i).radius = r;
+		sys.params(i).stiffness = 0.0f;
+		sys.bind_position(i) = rest[i];
+	}
+	sys.set_bind_valid(true);
+	const Quat down = Quat::from_axis_angle(Vec3(0, 0, 1), kPi);
+	// the top of the ball 5 mm under the last row
+	const Vec3 centre(0.0f, -0.08f - r - 0.005f - d.radius_a, 0.0f);
+	float worst = -1.0f;
+	for (int f = 0; f <= 60; f++) {
+		sys.root_transform() = Xform();
+		for (int i = 0; i < 6; i++) {
+			sys.anim_position(i) = rest[i];
+		}
+		for (int b = 0; b < sys.bone_count(); b++) {
+			sys.anim_rotation(b) = down;
+		}
+		sys.collider_transform(ball) = Xform{ Quat(), centre };
+		sys.advance(f == 0 ? 0.0f : 1.0f / 60.0f);
+		for (int k : { 2, 5 }) {
+			if (f == 0) {
+				continue; // the animated pose
+			}
+			const Vec3 end = sys.output_position(k) + normalized(sys.output_position(k) - sys.output_position(k - 1)) * 0.03f;
+			worst = std::max(worst, d.radius_a + r - length(end - centre));
+		}
+	}
+	return worst;
+}
+
+TEST_CASE("cloth stage 0: the hem beyond the last particle stays out of the shapes") {
+	const float without = hem_tip_depth(0.0f), with = hem_tip_depth(0.03f);
+	MESSAGE("deepest end of a column 30 mm beyond its last particle, inside a ball under the hem: ", without * 1000.0f, " mm without the end's contact, ", with * 1000.0f, " mm with it");
+	CHECK(without > 0.01f); // the case: the end goes in
+	CHECK(with < 0.001f);
 }
 
 TEST_CASE("cloth stage 0: a particle pinched between two shapes is carried with the limb") {

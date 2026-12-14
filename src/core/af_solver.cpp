@@ -2158,6 +2158,30 @@ void System::build_cloth_contacts(float dt) {
 					}
 					add(p, -1, 0.0f, x, n);
 				}
+				// the shown end beyond the last particle (the hem below the last row): a point of its own,
+				// on the side its particle is on
+				if (c.tip > 0.0f && c.count >= 2) {
+					const int p = c.first_particle + c.count - 1;
+					const Vec3 x = tip_point(x_[p], x_[p - 1], c.tip);
+					const float r = params_[p].radius;
+					const float vr = length(v_[p]) * dt;
+					if (!(x.x < lo.x - vr || x.y < lo.y - vr || x.z < lo.z - vr || x.x > hi.x + vr || x.y > hi.y + vr || x.z > hi.z + vr)) {
+						stats_.point_tests++;
+						const float t0 = closest_t_on_segment(a0, b0, x);
+						const Vec3 d0 = x - lerp(a0, b0, t0);
+						const float R0 = ra + (rb - ra) * t0 + r;
+						const float dist0 = length(d0);
+						const float t1 = closest_t_on_segment(a1, b1, x);
+						const float gap1 = length(x - lerp(a1, b1, t1)) - (ra + (rb - ra) * t1 + r);
+						if (std::min(dist0 - R0, gap1) <= vr + kSlack + 0.5f * move) {
+							const bool beside = capsule && t0 > 0.0f && t0 < 1.0f;
+							const Vec3 sq = beside ? d0 - axis0 * dot(d0, axis0) : d0;
+							const Vec3 n = dist0 >= R0 ? normalized(d0, any_perpendicular(axis0)) : inside(x, d0, sq, p, -1, anim_step_[size_t(p)]);
+							add(p, p - 1, c.tip, x, n);
+							contacts_.back().tip = true;
+						}
+					}
+				}
 			}
 			// lattice edges (down the columns and round the rows) a shape can pass through between their
 			// ends: the point of the edge nearest the shape's axis
@@ -2236,12 +2260,13 @@ void System::solve_cloth_contacts(int gi) {
 		}
 		Vec3 n, p;
 		contact_plane(c, false, n, p);
-		if (c.b < 0) {
+		if (c.b < 0 || c.tip) {
 			const float w = pinch_col_[size_t(c.a)] >= 0 ? 0.0f : w_[size_t(c.a)];
 			if (w <= 0.0f) {
 				continue;
 			}
-			const float C = dot(n, x_[size_t(c.a)] - p) - params_[size_t(c.a)].radius;
+			const Vec3 xa = c.tip ? tip_point(x_[size_t(c.a)], x_[size_t(c.b)], c.s) : x_[size_t(c.a)];
+			const float C = dot(n, xa - p) - params_[size_t(c.a)].radius;
 			const float lambda = std::max(0.0f, c.lambda - C / w);
 			x_[size_t(c.a)] += n * (w * (lambda - c.lambda));
 			c.lambda = lambda;
@@ -2280,12 +2305,13 @@ void System::solve_cloth_group(int gi, float h, bool last) {
 		// position, so leaving it gives it no speed (a push out of a plane made anew each frame, or out of
 		// a penetration the cloth's own constraints left, bounced the cloth off the hips at 10 Hz)
 		for (const ClothContact &c : contacts_) {
-			if (c.group != gi || c.b >= 0 || w_[size_t(c.a)] <= 0.0f || pinch_col_[size_t(c.a)] >= 0) {
+			if (c.group != gi || (c.b >= 0 && !c.tip) || w_[size_t(c.a)] <= 0.0f || pinch_col_[size_t(c.a)] >= 0) {
 				continue;
 			}
 			Vec3 n, p;
 			contact_plane(c, true, n, p);
-			const float C = dot(n, x_prev_[size_t(c.a)] - p) - params_[size_t(c.a)].radius;
+			const Vec3 xa = c.tip ? tip_point(x_prev_[size_t(c.a)], x_prev_[size_t(c.b)], c.s) : x_prev_[size_t(c.a)];
+			const float C = dot(n, xa - p) - params_[size_t(c.a)].radius;
 			if (C < 0.0f) {
 				x_prev_[size_t(c.a)] -= n * C;
 				x_[size_t(c.a)] -= n * C;
@@ -2307,7 +2333,7 @@ void System::solve_cloth_group(int gi, float h, bool last) {
 		}
 		Vec3 n, p;
 		contact_plane(c, false, n, p);
-		if (c.b < 0) {
+		if (c.b < 0 || c.tip) {
 			contact_push_[size_t(c.a)] += c.lambda * w_[size_t(c.a)];
 			contact_normal_[size_t(c.a)] = n;
 		} else {

@@ -567,6 +567,9 @@ void Afterflow::_ensure_built() {
 				cm.end_length = 0.1f;
 			}
 			cm.core_chain = sys_.add_chain(m.core_group, int(bones.size()), kind == AFGroup::KIND_CHAINS ? 1 : std::max(1, g->collision_subdivisions));
+			if (gs.cloth_mesh) {
+				sys_.chain_tip_length(cm.core_chain) = cm.end_length; // the hem beyond the last bone head takes part in the contacts
+			}
 			m.chains.push_back(int(chains_.size()));
 			chains_.push_back(cm);
 		}
