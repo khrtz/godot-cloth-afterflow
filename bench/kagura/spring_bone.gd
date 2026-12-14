@@ -38,7 +38,12 @@ extends RefCounted
 ##
 ## Differences from running it in Unity: the tips start from the first frame of the dance (Unity starts
 ## them from the bind pose and the first frames jump); the bones' global transforms are composed here
-## from the skeleton's rest (the caller passes them in), not read from Unity transforms.
+## from the skeleton's rest (the caller passes them in), not read from Unity transforms; every scale is
+## taken as 1 (all of KAGURA's are), so TransformDirection with and without scale agree.
+##
+## Checked against a second transcription of the C# in Unity's own axes (scripts/kagura/springbone_ref.py
+## with bench/kagura/test_chain.gd: a chain with every collider kind, the ground, the three pivot kinds,
+## bounce and friction, 10 frames, and the dance's skirt from the port's record).
 
 const MAGNITUDE_THRESHOLD := 0.001
 const BOUNCE_THRESHOLD := 0.0001
@@ -139,8 +144,8 @@ func setup(cfg: Dictionary, sk: Skeleton3D) -> void:
 			pivot_local.append(Transform3D())
 		var cl := PackedInt32Array()
 		for kind in ["capsule", "sphere", "panel"]:   # SpringBone.CheckForCollision's order
-			for cn in b["colliders"]:
-				if col_index.has(cn) and col_kind[col_index[cn]] == kind:
+			for cn in b["colliders"]:   # collider.enabled is checked per step in the C#; the prefab never toggles it
+				if col_index.has(cn) and col_kind[col_index[cn]] == kind and int(cfg["colliders"][col_index[cn]].get("enabled", 1)) != 0:
 					cl.append(col_index[cn])
 		colliders_of.append(cl)
 	collisions.resize(bone.size())
@@ -165,7 +170,7 @@ func initialize(sk: Skeleton3D, gpos: PackedVector3Array, grot: Array) -> void:
 	prev_tip.resize(bone.size())
 	for i in bone.size():
 		var b := bone[i]
-		var child := _child_position(sk, b, gpos)
+		var child := _child_position(sk, b, gpos, grot)
 		var inv: Quaternion = (grot[b] as Quaternion).inverse()
 		bone_axis[i] = (inv * (child - gpos[b])).normalized()
 		spring_length[i] = gpos[b].distance_to(child)
@@ -173,11 +178,11 @@ func initialize(sk: Skeleton3D, gpos: PackedVector3Array, grot: Array) -> void:
 		prev_tip[i] = child
 
 
-func _child_position(sk: Skeleton3D, b: int, gpos: PackedVector3Array) -> Vector3:
+func _child_position(sk: Skeleton3D, b: int, gpos: PackedVector3Array, grot: Array) -> Vector3:
 	var kids := sk.get_bone_children(b)
 	if kids.is_empty():
 		push_warning("spring bone %s has no child" % sk.get_bone_name(b))
-		return gpos[b]
+		return gpos[b] + (grot[b] as Quaternion) * Vector3(0.1, 0, 0)   # Unity: position + right * -0.1
 	if kids.size() == 1:
 		return gpos[kids[0]]
 	var sum := Vector3.ZERO
@@ -237,7 +242,7 @@ func _update(i: int, head: Vector3, parent_rot: Quaternion, current_local: Quate
 	var had := false
 	collisions[i] = 0
 	if collide_with_ground:
-		had = _ground(i, head)
+		had = _ground(i, head, (parent_rot * current_local) * bone_axis[i])
 		if had:
 			collisions[i] = 2
 	if enable_collision and not had:
@@ -251,13 +256,14 @@ func _update(i: int, head: Vector3, parent_rot: Quaternion, current_local: Quate
 		tip = head + base_rot * bone_axis[i] * spring_length[i]
 		curr_tip[i] = tip
 		prev_tip[i] = tip
-	# ComputeRotation
+	# ComputeRotation (FromToRotation of a zero vector is the identity)
 	var local_vec := _n(base_rot.inverse() * (tip - head))
-	var aim := Quaternion.IDENTITY if local_vec == Vector3.ZERO or bone_axis[i].is_equal_approx(local_vec) else Quaternion(bone_axis[i], local_vec)
+	var aim := Quaternion.IDENTITY if local_vec == Vector3.ZERO else Quaternion(bone_axis[i], local_vec)
 	return ((initial_local_rotation[i] as Quaternion) * aim).normalized()
 
 
-func _ground(i: int, head: Vector3) -> bool:
+## world_axis: the bone's axis in its current (last step's) world rotation, FixBoneLength's fallback
+func _ground(i: int, head: Vector3, world_axis: Vector3) -> bool:
 	var tail := curr_tip[i]
 	var length := (tail - head).length()
 	var h := head
@@ -268,16 +274,16 @@ func _ground(i: int, head: Vector3) -> bool:
 		return false
 	tail = res[1]
 	tail.y += ground_height
-	curr_tip[i] = _fix_length(head, tail, 0.5 * spring_length[i], spring_length[i], i)
+	curr_tip[i] = _fix_length(head, tail, 0.5 * spring_length[i], spring_length[i], world_axis)
 	prev_tip[i] = curr_tip[i]
 	return true
 
 
-func _fix_length(head: Vector3, tail: Vector3, min_len: float, max_len: float, _i: int) -> Vector3:
+func _fix_length(head: Vector3, tail: Vector3, min_len: float, max_len: float, world_axis: Vector3) -> Vector3:
 	var h2t := tail - head
 	var mag := h2t.length()
 	if mag <= MAGNITUDE_THRESHOLD:
-		return head + _n(h2t) * min_len
+		return head + world_axis * min_len
 	var nm := clampf(mag, min_len, max_len)
 	return head + (nm / mag) * h2t
 
@@ -299,11 +305,12 @@ func _collide(i: int, head: Vector3, gpos: PackedVector3Array, grot: Array) -> b
 				res = _panel(c, t, inv, head, spring_length[i], curr_tip[i], radius[i])
 		if res[0] != 0:
 			curr_tip[i] = res[1]
-			hit_normal = res[2]
+			if res[2] != null:   # null: the collider left hitNormal as it was
+				hit_normal = res[2]
 			had = true
 	if had:
 		var incident := desired - prev_tip[i]
-		var reflected := incident.bounce(hit_normal) if hit_normal.is_normalized() else incident
+		var reflected := incident - 2.0 * incident.dot(hit_normal) * hit_normal   # Vector3.Reflect
 		var up := reflected.dot(hit_normal) * hit_normal
 		var lateral := reflected - up
 		var bounce_v := bounce * up + (1.0 - friction) * lateral
@@ -315,8 +322,6 @@ func _collide(i: int, head: Vector3, gpos: PackedVector3Array, grot: Array) -> b
 			prev_tip[i] = curr_tip[i]
 	return had
 
-
-# Unity's Vector3.Reflect(v, n) = v - 2 dot(v, n) n; Godot's bounce() is the same reflection.
 
 ## [status, new tail, hit normal]; status 0 none, 1 tail collision, 2 head embedded
 func _sphere(c: int, t: Transform3D, inv: Transform3D, head: Vector3, tail: Vector3, tail_radius: float) -> Array:
@@ -390,7 +395,7 @@ func _capsule(c: int, t: Transform3D, w2l: Transform3D, head: Vector3, tail: Vec
 			return [2, t * lm, _n(t.basis * ln)]
 		var head_r := (lm - lh).length()
 		var ix := _intersection(lh, head_r, so, comb)
-		var normal := Vector3.ZERO
+		var normal = null
 		if ix.size() > 0:
 			lm = _new_tail(ix, lm)
 			tail = t * lm
