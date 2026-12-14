@@ -9,7 +9,9 @@ Each figure is centred on its hips horizontally (the cameras follow her across t
 that one fixed orthographic camera sees her front, left side and back; heights are kept, the floor
 (y = 0 of the dance, a grey plane) is drawn under each. Stills go to <out>/still_<t>.png, frames to
 <out>/frame_<n>.png (n = recorded frame index), for ffmpeg. Every picture carries
-"(c) Unity Technologies Japan/UCL".
+"(c) Unity Technologies Japan/UCL". The baseline video:
+
+    ffmpeg -framerate 30 -i <out>/frame_%05d.png -c:v libx264 -pix_fmt yuv420p -crf 20         out/kagura/baseline_springbone_front_side_back.mp4
 """
 
 import argparse
